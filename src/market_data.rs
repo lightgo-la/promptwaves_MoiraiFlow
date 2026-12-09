@@ -25,7 +25,7 @@ struct ScriptPayload {
     quotes: Vec<NseQuote>,
 }
 
-/// Bundled historical NSE snapshot used at instant startup or offline fallback.
+/// Bundled historical NSE baseline snapshot used at instant startup or offline fallback.
 pub fn default_historical_nse_snapshot() -> IndianMarketSnapshot {
     IndianMarketSnapshot {
         source: "Historical NSE Baseline Snapshot (.NS)".to_string(),
@@ -117,7 +117,7 @@ pub fn fetch_indian_market_data(
             fetch_via_yfinance_python().or_else(|py_err| {
                 fetch_via_yahoo_rest().map_err(|rest_err| {
                     format!(
-                        "yfinance 호출 실패 ({}) 및 REST 폴백 실패 ({})",
+                        "yfinance failed ({}) and Yahoo REST fallback failed ({})",
                         py_err, rest_err
                     )
                 })
@@ -128,6 +128,7 @@ pub fn fetch_indian_market_data(
     }
 }
 
+/// Resolves relative project assets whether launched from project root or `target/debug/*.exe`.
 pub fn resolve_project_path(rel: &str) -> PathBuf {
     let direct = PathBuf::from(rel);
     if direct.exists() {
@@ -166,19 +167,19 @@ fn fetch_via_yfinance_python() -> Result<IndianMarketSnapshot, String> {
 
     let output = cmd
         .output()
-        .map_err(|e| format!("Python 실행 실패: {}", e))?;
+        .map_err(|e| format!("Failed to invoke Python runtime: {}", e))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("yfinance 스크립트 오류: {}", stderr.trim()));
+        return Err(format!("yfinance script error: {}", stderr.trim()));
     }
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let parsed: ScriptPayload = serde_json::from_str(stdout.trim())
-        .map_err(|e| format!("yfinance JSON 파싱 실패: {}", e))?;
+        .map_err(|e| format!("Failed to parse yfinance JSON payload: {}", e))?;
 
     if parsed.quotes.is_empty() {
-        return Err("yfinance에서 수신된 NSE 시세가 없습니다.".to_string());
+        return Err("No NSE quotes returned by yfinance.".to_string());
     }
 
     Ok(IndianMarketSnapshot {
@@ -224,7 +225,7 @@ fn fetch_via_yahoo_rest() -> Result<IndianMarketSnapshot, String> {
     }
 
     if quotes.is_empty() {
-        return Err("Yahoo Finance REST에서 NSE 데이터를 가져오지 못했습니다.".to_string());
+        return Err("Unable to retrieve NSE quotes from Yahoo Finance REST endpoint.".to_string());
     }
 
     Ok(IndianMarketSnapshot {
@@ -243,7 +244,7 @@ fn fetch_via_upstox(explicit_token: &str) -> Result<IndianMarketSnapshot, String
 
     if token.is_empty() {
         return Err(
-            "Upstox Access Token이 비어 있습니다 (설정 창 입력 또는 UPSTOX_ACCESS_TOKEN 환경변수 설정 필요 · 개인용 전용)."
+            "Upstox Access Token is empty (enter in Settings or set UPSTOX_ACCESS_TOKEN env var; personal use only)."
                 .to_string(),
         );
     }
@@ -263,11 +264,11 @@ fn fetch_via_upstox(explicit_token: &str) -> Result<IndianMarketSnapshot, String
         .set("Accept", "application/json")
         .set("Authorization", &format!("Bearer {}", token))
         .call()
-        .map_err(|e| format!("Upstox API 호출 실패: {}", e))?;
+        .map_err(|e| format!("Upstox API call failed: {}", e))?;
 
     let val: Value = resp
         .into_json()
-        .map_err(|e| format!("Upstox JSON 파싱 실패: {}", e))?;
+        .map_err(|e| format!("Failed to parse Upstox JSON response: {}", e))?;
 
     let mut base = default_historical_nse_snapshot();
     base.source = "Upstox Developer API v2 (Personal Use Only)".to_string();
@@ -356,33 +357,33 @@ pub fn compute_quote_from_closes(symbol: &str, name: &str, closes: &[f32]) -> Op
     })
 }
 
-/// Converts live/historical NSE snapshot into grounded `RawFeedItem` documents
-/// so Sentinel, Bull/Bear/Macro-Quant, and Fact-Checker debate real Indian market numbers!
+/// Converts live or historical NSE snapshot metrics into grounded `RawFeedItem` documents
+/// so Sentinel, Bull/Bear/Macro-Quant, and Fact-Checker debate verifiable Indian market numbers.
 pub fn build_live_nse_feed_items(snapshot: &IndianMarketSnapshot) -> Vec<RawFeedItem> {
     let mut items = Vec::new();
 
     if let Some(nifty) = snapshot.quotes.iter().find(|q| q.ticker == "^NSEI") {
-        let regime_word = if nifty.month_return_pct >= 2.0 {
-            "상승 호조 및 유동성 확대"
+        let regime_desc = if nifty.month_return_pct >= 2.0 {
+            "steady liquidity and index expansion"
         } else if nifty.month_return_pct <= -2.0 {
-            "하락 둔화 및 변동성 리스크 확대"
+            "elevated volatility and downside macro pressure"
         } else {
-            "중립 등락 및 금리·물가 관망세"
+            "balanced liquidity and range-bound rate expectations"
         };
         items.push(RawFeedItem {
             doc_id: "NSE-NIFTY50".to_string(),
             title: format!(
-                "인도 NIFTY 50 (^NSEI) 지수 ₹{:.2} ({:+.2}%)",
+                "India NIFTY 50 (^NSEI) Benchmark at INR {:.2} ({:+.2}%)",
                 nifty.last_price_inr, nifty.day_change_pct
             ),
             source: snapshot.source.clone(),
             source_type: FeedSourceType::MacroReport,
             content: format!(
-                "인도 국가증권거래소(NSE) 벤치마크 NIFTY 50(^NSEI) 지수는 현재 ₹{:.2}(일간 {:+.2}%, 최근 1개월 수익률 {:+.2}%)로 {} 흐름을 기록 중이다.\n최근 3개월 최대 낙폭은 {:.2}%, 연율화 변동성은 {:.2}% 수준으로 인도 거시 유동성 레짐의 기준점 역할을 하고 있다.",
+                "National Stock Exchange of India benchmark NIFTY 50 (^NSEI) traded at INR {:.2} (1D {:+.2}%, 1M {:+.2}%), reflecting {}.\nEmpirical 3-month max drawdown measured {:.2}% with annualized volatility of {:.2}% across the Indian macro liquidity regime.",
                 nifty.last_price_inr,
                 nifty.day_change_pct,
                 nifty.month_return_pct,
-                regime_word,
+                regime_desc,
                 nifty.max_drawdown_3m_pct,
                 nifty.annualized_vol_pct
             ),
@@ -392,7 +393,11 @@ pub fn build_live_nse_feed_items(snapshot: &IndianMarketSnapshot) -> Vec<RawFeed
     let equities: Vec<&NseQuote> = snapshot
         .quotes
         .iter()
-        .filter(|q| q.ticker.ends_with(".NS") && q.ticker != "LIQUIDBEES.NS" && q.ticker != "GOLDBEES.NS")
+        .filter(|q| {
+            q.ticker.ends_with(".NS")
+                && q.ticker != "LIQUIDBEES.NS"
+                && q.ticker != "GOLDBEES.NS"
+        })
         .collect();
 
     let mut pos_lines = Vec::new();
@@ -401,12 +406,12 @@ pub fn build_live_nse_feed_items(snapshot: &IndianMarketSnapshot) -> Vec<RawFeed
     for q in equities {
         if q.month_return_pct >= 1.5 {
             pos_lines.push(format!(
-                "{}({}) 주가는 ₹{:.2}(1개월 {:+.2}%, 일간 {:+.2}%)로 견조한 성장 및 수요 개선 모멘텀이 상승 중이다.",
+                "{} ({}) closed at INR {:.2} (1M {:+.2}%, 1D {:+.2}%), demonstrating strong growth momentum and relative outperformance.",
                 q.name, q.ticker, q.last_price_inr, q.month_return_pct, q.day_change_pct
             ));
         } else {
             neg_lines.push(format!(
-                "{}({}) 주가는 ₹{:.2}(1개월 {:+.2}%, 3개월 낙폭 {:.2}%)로 마진 둔화 및 단기 변동성 리스크 우려가 상존한다.",
+                "{} ({}) traded at INR {:.2} (1M {:+.2}%, 3M drawdown {:.2}%), signaling momentum slowdown and near-term downside risk pressure.",
                 q.name, q.ticker, q.last_price_inr, q.month_return_pct, q.max_drawdown_3m_pct
             ));
         }
@@ -415,7 +420,7 @@ pub fn build_live_nse_feed_items(snapshot: &IndianMarketSnapshot) -> Vec<RawFeed
     if !pos_lines.is_empty() {
         items.push(RawFeedItem {
             doc_id: "NSE-EQ-POS".to_string(),
-            title: "NSE 주요 대형주 강세·실적 모멘텀 리포트".to_string(),
+            title: "NSE Large-Cap Momentum & Outperformance Report".to_string(),
             source: snapshot.source.clone(),
             source_type: FeedSourceType::VerifiedNews,
             content: pos_lines.join("\n"),
@@ -425,7 +430,7 @@ pub fn build_live_nse_feed_items(snapshot: &IndianMarketSnapshot) -> Vec<RawFeed
     if !neg_lines.is_empty() {
         items.push(RawFeedItem {
             doc_id: "NSE-EQ-RISK".to_string(),
-            title: "NSE 섹터별 변동성 및 둔화 리스크 점검".to_string(),
+            title: "NSE Sector Volatility & Margin Slowdown Watch".to_string(),
             source: snapshot.source.clone(),
             source_type: FeedSourceType::VerifiedNews,
             content: neg_lines.join("\n"),
@@ -448,7 +453,6 @@ mod tests {
             .expect("valid quote");
         assert_eq!(q.ticker, "RELIANCE.NS");
         assert!((q.last_price_inr - 1100.0).abs() < 0.01);
-        // Peak 1050 -> trough 990 = 5.71% drawdown
         assert!(q.max_drawdown_3m_pct >= 5.7);
 
         let snap = default_historical_nse_snapshot();

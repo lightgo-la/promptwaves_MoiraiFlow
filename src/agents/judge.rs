@@ -34,7 +34,8 @@ pub fn run_judge(passages: &[SanitizedPassage], debate: &DebateReport) -> JudgeR
                 records.push(VerifiedClaimRecord {
                     claim: claim.clone(),
                     status: VerificationStatus::DiscardedUncited,
-                    note: "원문 문서 ID 및 문단 인덱스 인용이 없어 자동 폐기됨".to_string(),
+                    note: "Automatically discarded: missing document ID and passage index citation"
+                        .to_string(),
                 });
             }
             Some(c) => {
@@ -44,7 +45,7 @@ pub fn run_judge(passages: &[SanitizedPassage], debate: &DebateReport) -> JudgeR
                         records.push(VerifiedClaimRecord {
                             claim: claim.clone(),
                             status: VerificationStatus::DiscardedDistorted,
-                            note: format!("{} 원문 왜곡 차단: {}", c.tag(), distortion_reason),
+                            note: format!("{} distortion blocked: {}", c.tag(), distortion_reason),
                         });
                     } else {
                         match claim.agent {
@@ -63,7 +64,7 @@ pub fn run_judge(passages: &[SanitizedPassage], debate: &DebateReport) -> JudgeR
                         records.push(VerifiedClaimRecord {
                             claim: claim.clone(),
                             status: VerificationStatus::Verified,
-                            note: format!("{} 실존 및 의미 정합성 검증 완료", c.tag()),
+                            note: format!("{} existence and semantic alignment verified", c.tag()),
                         });
                     }
                 } else {
@@ -72,7 +73,7 @@ pub fn run_judge(passages: &[SanitizedPassage], debate: &DebateReport) -> JudgeR
                         claim: claim.clone(),
                         status: VerificationStatus::DiscardedMismatch,
                         note: format!(
-                            "{}가 Sentinel 검증 데이터셋에 존재하지 않아 폐기됨",
+                            "{} not found in Sentinel sanitized dataset; claim discarded",
                             c.tag()
                         ),
                     });
@@ -88,7 +89,7 @@ pub fn run_judge(passages: &[SanitizedPassage], debate: &DebateReport) -> JudgeR
         if total_directional == 0.0 {
             (
                 true,
-                "검증된 강세/약세 근거가 모두 없어 타이브레이커가 중립(관망) 판결을 내렸습니다."
+                "No verified Bull or Bear claims survived; Tie-Breaker defaulted to Neutral / Hold."
                     .to_string(),
                 MarketDirection::NeutralHold,
                 0.50,
@@ -96,17 +97,18 @@ pub fn run_judge(passages: &[SanitizedPassage], debate: &DebateReport) -> JudgeR
         } else if score_diff <= TIE_THRESHOLD {
             let reason = if verified_macro_score > 0.0 {
                 format!(
-                    "강세({:.2}) vs 약세({:.2}) 점수 차가 {:.2} 이하로 동점 발생 → Macro-Quant(점수 {:.2}, 검증 근거 {}건 vs {}건) 기준 중립/분산 판결",
+                    "Bull ({:.2}) vs Bear ({:.2}) gap {:.2} <= {:.2} tie threshold -> Macro-Quant anchor ({:.2}, {} vs {} verified claims) enforced Neutral / Hold",
                     verified_bull_score,
                     verified_bear_score,
                     score_diff,
+                    TIE_THRESHOLD,
                     verified_macro_score,
                     verified_bull_count,
                     verified_bear_count
                 )
             } else {
                 format!(
-                    "강세({:.2}) vs 약세({:.2}) 동점 발생 → 조작 방어 원칙에 따라 중립(관망) 판결",
+                    "Bull ({:.2}) vs Bear ({:.2}) deadlocked -> Anti-manipulation Tie-Breaker enforced Neutral / Hold",
                     verified_bull_score, verified_bear_score
                 )
             };
@@ -115,7 +117,7 @@ pub fn run_judge(passages: &[SanitizedPassage], debate: &DebateReport) -> JudgeR
             let p = verified_bull_score / total_directional;
             (
                 false,
-                "동점 미발생: 검증된 강세 근거가 우위입니다.".to_string(),
+                "No tie: verified Bull evidence holds a clear lead.".to_string(),
                 MarketDirection::Bullish,
                 p,
             )
@@ -123,7 +125,7 @@ pub fn run_judge(passages: &[SanitizedPassage], debate: &DebateReport) -> JudgeR
             let p = verified_bull_score / total_directional;
             (
                 false,
-                "동점 미발생: 검증된 약세 근거가 우위입니다.".to_string(),
+                "No tie: verified Bear evidence holds a clear lead.".to_string(),
                 MarketDirection::Bearish,
                 p,
             )
@@ -158,50 +160,77 @@ fn verify_claim_alignment(claim: &DebateClaim, passage: &SanitizedPassage) -> Re
     let passage_lower = passage.text.to_lowercase();
     let claim_lower = claim.summary.to_lowercase();
 
-    // 1. Check polarity inversion with fabricated terms absent from the source passage
+    // 1. Block polarity inversion using fabricated extreme keywords absent from the source passage
     if claim.agent == AgentRole::Bull && passage.stance_hint == EvidenceStance::Negative {
-        let fabricated_pos = ["폭증", "급등", "흑자", "호조", "최대 실적", "surge", "record high"];
+        let fabricated_pos = [
+            "surge",
+            "record high",
+            "boom",
+            "skyrocket",
+            "massive beat",
+            "breakout",
+        ];
         if let Some(term) = fabricated_pos
             .iter()
             .copied()
             .find(|t| claim_lower.contains(t) && !passage_lower.contains(t))
         {
             return Err(format!(
-                "부정/리스크 원문을 인용해 원문에 없는 강세 표현('{}')을 주장함",
+                "Cited negative/risk passage while fabricating absent bullish term '{}'",
                 term
             ));
         }
     }
     if claim.agent == AgentRole::Bear && passage.stance_hint == EvidenceStance::Positive {
-        let fabricated_neg = ["파산", "폭락", "적자", "급락", "상장폐지", "붕괴", "bankrupt", "crash"];
+        let fabricated_neg = [
+            "bankrupt",
+            "bankruptcy",
+            "crash",
+            "collapse",
+            "delisting",
+            "default",
+            "insolvency",
+        ];
         if let Some(term) = fabricated_neg
             .iter()
             .copied()
             .find(|t| claim_lower.contains(t) && !passage_lower.contains(t))
         {
             return Err(format!(
-                "긍정/성장 원문을 인용해 원문에 없는 악재 표현('{}')을 주장함",
+                "Cited positive/growth passage while fabricating absent bearish term '{}'",
                 term
             ));
         }
     }
 
-    // 2. Check lexical bigram overlap to block completely unrelated citation hijacking
-    let p_bigrams = extract_word_bigrams(&passage_lower);
-    let c_bigrams = extract_word_bigrams(&claim_lower);
-    if p_bigrams.len() >= 3 && !c_bigrams.is_empty() && p_bigrams.is_disjoint(&c_bigrams) {
-        return Err("인용 문단과 주장 간 핵심 어휘가 전혀 일치하지 않음 (인용 태그 도용)".to_string());
+    // 2. Check lexical token stem overlap (3+ char tokens) to block unrelated citation hijacking
+    let p_tokens = extract_significant_tokens(&passage_lower);
+    let c_tokens = extract_significant_tokens(&claim_lower);
+    if p_tokens.len() >= 3 && !c_tokens.is_empty() && p_tokens.is_disjoint(&c_tokens) {
+        return Err(
+            "Zero lexical overlap between cited passage and claim (citation hijacking suspected)"
+                .to_string(),
+        );
     }
 
     Ok(())
 }
 
-fn extract_word_bigrams(text: &str) -> HashSet<(char, char)> {
+fn extract_significant_tokens(text: &str) -> HashSet<String> {
+    const STOPWORDS: &[&str] = &[
+        "the", "and", "for", "with", "that", "this", "from", "into", "over", "under", "while",
+        "were", "was", "are", "has", "have", "had", "not", "but", "its", "also", "supported",
+        "flagged", "check",
+    ];
     let mut set = HashSet::new();
     for token in text.split(|c: char| !c.is_alphanumeric()) {
-        let chars: Vec<char> = token.chars().collect();
-        for pair in chars.windows(2) {
-            set.insert((pair[0], pair[1]));
+        let t = token.trim();
+        if t.chars().count() >= 4 && !STOPWORDS.contains(&t) {
+            // Normalize to 4-char prefix stem so plurals/inflections match cleanly (e.g. expand / expansion -> expa)
+            let stem: String = t.chars().take(4).collect();
+            set.insert(stem);
+        } else if t.chars().count() >= 2 && t.chars().any(|c| c.is_ascii_digit()) {
+            set.insert(t.to_string());
         }
     }
     set

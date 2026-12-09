@@ -27,10 +27,10 @@ pub enum NodeKind {
 impl NodeKind {
     fn title(&self) -> &'static str {
         match self {
-            Self::Input => "0. 입력 피드 & 제약",
+            Self::Input => "0. Input Feeds & Limits",
             Self::Sentinel => "1. Sentinel / Sanitizer",
-            Self::Bull => "2A. Bull (강세론자)",
-            Self::Bear => "2B. Bear (약세론자)",
+            Self::Bull => "2A. Bull (Growth)",
+            Self::Bear => "2B. Bear (Risk)",
             Self::MacroQuant => "2C. Macro-Quant",
             Self::Judge => "3. Fact-Checker & Judge",
             Self::Portfolio => "4. Portfolio & Explainer",
@@ -89,20 +89,20 @@ pub struct MoiraiFlowApp {
     simulate_hallucinations: bool,
     result: PipelineResult,
 
-    // Canvas state
+    // Canvas camera & node layout state
     nodes: Vec<CanvasNode>,
     selected_node: NodeKind,
     pan: egui::Vec2,
     zoom: f32,
 
-    // New custom feed form fields
+    // Custom feed form fields
     new_doc_id: String,
     new_title: String,
     new_source: String,
     new_source_type: FeedSourceType,
     new_content: String,
 
-    // AI API Settings & Async Execution
+    // AI API settings, NSE market data & async worker channels
     ai_config: AiApiConfig,
     show_settings_window: bool,
     show_api_key: bool,
@@ -120,7 +120,7 @@ pub struct MoiraiFlowApp {
 
 impl MoiraiFlowApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        setup_korean_fonts(&cc.egui_ctx);
+        setup_system_fonts(&cc.egui_ctx);
 
         let presets = built_in_scenarios();
         let initial = &presets[0];
@@ -150,7 +150,7 @@ impl MoiraiFlowApp {
             zoom: 1.0,
             new_doc_id: "NSE-CUSTOM-1".to_string(),
             new_title: String::new(),
-            new_source: "사용자 입력".to_string(),
+            new_source: "User Input".to_string(),
             new_source_type: FeedSourceType::SocialFeed,
             new_content: String::new(),
             ai_config,
@@ -195,7 +195,7 @@ impl MoiraiFlowApp {
         self.market_rx = Some(rx);
         self.ai_status_msg = Some((
             false,
-            format!("인도 NSE 시세 동기화 중 ({})...", source.label()),
+            format!("Syncing live Indian NSE quotes ({})...", source.label()),
         ));
 
         std::thread::spawn(move || {
@@ -232,12 +232,12 @@ impl MoiraiFlowApp {
             self.rerun();
             self.ai_status_msg = Some((
                 false,
-                format!("실행 #{} 진행 중 (내장 규칙 엔진)...", self.run_count),
+                format!("Executing Run #{} (Built-in Rule Engine)...", self.run_count),
             ));
             return;
         }
 
-        // Pre-check API key so the user gets immediate actionable feedback instead of a silent failure
+        // Pre-check API key so missing credentials trigger immediate visual feedback + fallback
         let resolved_key = ai_client::resolve_api_key(&self.ai_config);
         let base_trimmed = self.ai_config.base_url.trim();
         let is_local = base_trimmed.contains("localhost") || base_trimmed.contains("127.0.0.1");
@@ -247,7 +247,7 @@ impl MoiraiFlowApp {
             self.ai_status_msg = Some((
                 true,
                 format!(
-                    "[주의] {} API Key가 비어 있어 내장 규칙 엔진으로 폴백 실행했습니다. 설정 창에서 API Key를 입력하거나 '내장 규칙 엔진'으로 변경하세요.",
+                    "[Notice] {} API Key is empty; executed fallback Built-in Rule Engine. Enter an API Key in Settings or select Built-in Rule Engine.",
                     self.ai_config.provider.label()
                 ),
             ));
@@ -264,7 +264,7 @@ impl MoiraiFlowApp {
         self.pipeline_rx = Some(rx);
         self.ai_status_msg = Some((
             false,
-            format!("실행 #{}: 외부 AI ({}) 호출 중...", self.run_count, config.model),
+            format!("Run #{}: Calling external AI ({})...", self.run_count, config.model),
         ));
 
         std::thread::spawn(move || {
@@ -286,7 +286,7 @@ impl MoiraiFlowApp {
         };
         ctx.request_repaint_after(Duration::from_millis(16));
 
-        // Hold at Stage 2 (Debate) while waiting for external LLM HTTP response
+        // Hold at Stage 2 (Debate) while awaiting external LLM HTTP response
         if stage == 2 && self.pipeline_rx.is_some() {
             return;
         }
@@ -313,7 +313,7 @@ impl MoiraiFlowApp {
                     self.ai_status_msg = Some((
                         false,
                         format!(
-                            "실행 #{} 완료 — 최종 판결: {} | 보정 상승확률: {:.1}% | 예상 낙폭: {:.1}%",
+                            "Run #{} Complete - Verdict: {} | Calibrated Bull Prob: {:.1}% | Est. Drawdown: {:.1}%",
                             self.run_count,
                             self.result.judge.direction.label(),
                             self.result.judge.calibrated_bull_prob * 100.0,
@@ -333,7 +333,7 @@ impl MoiraiFlowApp {
         let ctx_clone = ctx.clone();
         let (tx, rx) = mpsc::channel();
         self.test_conn_rx = Some(rx);
-        self.ai_status_msg = Some((false, "API 연결 테스트 중...".to_string()));
+        self.ai_status_msg = Some((false, "Testing AI API connection...".to_string()));
 
         std::thread::spawn(move || {
             let res = ai_client::test_connection(&config);
@@ -352,7 +352,7 @@ impl MoiraiFlowApp {
         self.models_rx = Some(rx);
         self.ai_status_msg = Some((
             false,
-            format!("{} 모델 목록 조회 중...", config.provider.label()),
+            format!("Querying available models from {}...", config.provider.label()),
         ));
 
         std::thread::spawn(move || {
@@ -370,14 +370,17 @@ impl MoiraiFlowApp {
                         self.result = pipeline_res;
                         self.ai_status_msg = Some((
                             false,
-                            format!("AI 분석 완료 ({})", self.ai_config.model),
+                            format!("AI pipeline synthesis complete ({})", self.ai_config.model),
                         ));
                     }
                     Err(err) => {
                         self.rerun();
                         self.ai_status_msg = Some((
                             true,
-                            format!("AI API 오류 ({}) → 내장 규칙 엔진으로 폴백 실행됨", err),
+                            format!(
+                                "AI API error ({}) -> executed fallback Built-in Rule Engine",
+                                err
+                            ),
                         ));
                     }
                 }
@@ -405,16 +408,13 @@ impl MoiraiFlowApp {
                         self.ai_status_msg = Some((
                             false,
                             format!(
-                                "모델 목록 조회 완료: {}개 모델 로드됨 (드롭다운에서 선택 가능)",
+                                "Loaded {} models from provider (select in dropdown below)",
                                 count
                             ),
                         ));
                     }
                     Err(err) => {
-                        self.ai_status_msg = Some((
-                            true,
-                            format!("모델 조회 실패: {}", err),
-                        ));
+                        self.ai_status_msg = Some((true, format!("Model query failed: {}", err)));
                     }
                 }
                 self.models_rx = None;
@@ -425,7 +425,7 @@ impl MoiraiFlowApp {
                 match res {
                     Ok(snap) => {
                         let msg = format!(
-                            "인도 NSE 시세 동기화 완료: {} ({}개 종목 · {})",
+                            "Synced NSE market data: {} ({} tickers - {})",
                             snap.source,
                             snap.quotes.len(),
                             snap.fetched_at
@@ -441,7 +441,7 @@ impl MoiraiFlowApp {
                     Err(err) => {
                         self.ai_status_msg = Some((
                             true,
-                            format!("NSE 시세 조회 오류 (오프라인 기준값 유지): {}", err),
+                            format!("NSE sync failed (retaining baseline snapshot): {}", err),
                         ));
                     }
                 }
@@ -471,8 +471,8 @@ impl MoiraiFlowApp {
 }
 
 fn default_node_layout() -> Vec<CanvasNode> {
-    let std_size = egui::vec2(210.0, 118.0);
-    let wide_size = egui::vec2(230.0, 128.0);
+    let std_size = egui::vec2(215.0, 118.0);
+    let wide_size = egui::vec2(235.0, 128.0);
     vec![
         CanvasNode {
             kind: NodeKind::Input,
@@ -481,32 +481,32 @@ fn default_node_layout() -> Vec<CanvasNode> {
         },
         CanvasNode {
             kind: NodeKind::Sentinel,
-            pos: egui::pos2(280.0, 205.0),
+            pos: egui::pos2(285.0, 205.0),
             size: wide_size,
         },
         CanvasNode {
             kind: NodeKind::Bull,
-            pos: egui::pos2(575.0, 45.0),
+            pos: egui::pos2(580.0, 45.0),
             size: std_size,
         },
         CanvasNode {
             kind: NodeKind::Bear,
-            pos: egui::pos2(575.0, 210.0),
+            pos: egui::pos2(580.0, 210.0),
             size: std_size,
         },
         CanvasNode {
             kind: NodeKind::MacroQuant,
-            pos: egui::pos2(575.0, 375.0),
+            pos: egui::pos2(580.0, 375.0),
             size: std_size,
         },
         CanvasNode {
             kind: NodeKind::Judge,
-            pos: egui::pos2(855.0, 205.0),
+            pos: egui::pos2(860.0, 205.0),
             size: wide_size,
         },
         CanvasNode {
             kind: NodeKind::Portfolio,
-            pos: egui::pos2(1145.0, 205.0),
+            pos: egui::pos2(1155.0, 205.0),
             size: wide_size,
         },
     ]
@@ -523,13 +523,13 @@ impl eframe::App for MoiraiFlowApp {
             ui.horizontal_wrapped(|ui| {
                 ui.heading("MoiraiFlow");
                 ui.label(
-                    egui::RichText::new("노드 캔버스 · 조작 방어 · 인용 검증 파이프라인")
+                    egui::RichText::new("Manipulation-Resistant Multi-Agent NSE Canvas")
                         .weak(),
                 );
                 ui.separator();
 
                 let current_name = self.presets[self.selected_preset_idx].name;
-                egui::ComboBox::from_label("시나리오")
+                egui::ComboBox::from_label("Scenario")
                     .selected_text(current_name)
                     .show_ui(ui, |ui| {
                         for idx in 0..self.presets.len() {
@@ -544,7 +544,7 @@ impl eframe::App for MoiraiFlowApp {
                     });
 
                 if ui
-                    .checkbox(&mut self.simulate_hallucinations, "환각/오인용 테스트")
+                    .checkbox(&mut self.simulate_hallucinations, "Hallucination Test")
                     .changed()
                 {
                     self.rerun();
@@ -552,19 +552,19 @@ impl eframe::App for MoiraiFlowApp {
 
                 let is_busy = self.pipeline_rx.is_some() || self.exec_stage.is_some();
                 let run_label = if self.pipeline_rx.is_some() {
-                    "[AI 호출 중...]"
+                    "[Calling AI...]"
                 } else if let Some((st, _)) = self.exec_stage {
                     match st {
-                        0 => "[1/5 입력 로드...]",
-                        1 => "[2/5 Sentinel 방어...]",
-                        2 => "[3/5 3인 토론...]",
-                        3 => "[4/5 Judge 검증...]",
-                        _ => "[5/5 포트폴리오...]",
+                        0 => "[1/5 Loading Feeds...]",
+                        1 => "[2/5 Sentinel Guard...]",
+                        2 => "[3/5 Agent Debate...]",
+                        3 => "[4/5 Judge Audit...]",
+                        _ => "[5/5 Portfolio Guard...]",
                     }
                 } else if self.ai_config.is_external_enabled() {
-                    "▶ AI 파이프라인 실행"
+                    "▶ Run AI Pipeline"
                 } else {
-                    "▶ 파이프라인 실행"
+                    "▶ Run Pipeline"
                 };
                 let run_btn = egui::Button::new(
                     egui::RichText::new(run_label)
@@ -577,7 +577,7 @@ impl eframe::App for MoiraiFlowApp {
                 }
                 if self.run_count > 0 {
                     ui.label(
-                        egui::RichText::new(format!("(실행 #{}회)", self.run_count))
+                        egui::RichText::new(format!("(Run #{})", self.run_count))
                             .small()
                             .color(egui::Color32::from_rgb(120, 220, 165)),
                     );
@@ -589,20 +589,20 @@ impl eframe::App for MoiraiFlowApp {
                     .add_enabled(
                         !syncing_mkt,
                         egui::Button::new(if syncing_mkt {
-                            "[NSE 동기화 중...]"
+                            "[Syncing NSE...]"
                         } else {
-                            "[NSE] 시세 동기화"
+                            "[NSE] Sync Live Quotes"
                         }),
                     )
                     .clicked()
                 {
                     self.start_market_sync(ctx, false);
                 }
-                if ui.button("+ 실시간 NSE 피드 주입").clicked() && !syncing_mkt {
+                if ui.button("+ Inject Live NSE Feeds").clicked() && !syncing_mkt {
                     self.inject_snapshot_feeds();
                     self.ai_status_msg = Some((
                         false,
-                        "현재 인도 NSE 시세 리포트(NIFTY 50 & 대형주)를 입력 피드에 주입했습니다."
+                        "Injected live Indian NSE reports (NIFTY 50 & blue-chips) into input feeds."
                             .to_string(),
                     ));
                 }
@@ -628,26 +628,26 @@ impl eframe::App for MoiraiFlowApp {
                 }
 
                 ui.separator();
-                if ui.button("⚙ AI & 데이터 설정").clicked() {
+                if ui.button("⚙ AI & Data Settings").clicked() {
                     self.show_settings_window = !self.show_settings_window;
                 }
                 let mode_badge = if self.ai_config.is_external_enabled() {
                     egui::RichText::new(format!("AI: {}", self.ai_config.model))
                         .color(egui::Color32::from_rgb(100, 215, 165))
                 } else {
-                    egui::RichText::new("엔진: 내장 규칙").weak()
+                    egui::RichText::new("Engine: Rule-Based").weak()
                 };
                 ui.label(mode_badge);
 
                 ui.separator();
-                if ui.button("뷰 초기화").clicked() {
+                if ui.button("Reset View").clicked() {
                     self.pan = egui::vec2(24.0, 28.0);
                     self.zoom = 1.0;
                 }
-                if ui.button("노드 자동 정렬").clicked() {
+                if ui.button("Auto-Align").clicked() {
                     self.nodes = default_node_layout();
                 }
-                ui.label(egui::RichText::new(format!("줌: {:.0}%", self.zoom * 100.0)).weak());
+                ui.label(egui::RichText::new(format!("Zoom: {:.0}%", self.zoom * 100.0)).weak());
             });
             if let Some((is_err, msg)) = &self.ai_status_msg {
                 let color = if *is_err {
@@ -665,8 +665,8 @@ impl eframe::App for MoiraiFlowApp {
         // Right Inspector Panel for the currently selected canvas node
         egui::SidePanel::right("inspector_panel")
             .resizable(true)
-            .default_width(400.0)
-            .min_width(320.0)
+            .default_width(410.0)
+            .min_width(330.0)
             .show(ctx, |ui| {
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -674,7 +674,7 @@ impl eframe::App for MoiraiFlowApp {
                     ui.heading(self.selected_node.title());
                 });
                 ui.label(
-                    egui::RichText::new("캔버스에서 노드를 클릭해 상세 내용을 확인/수정하세요.")
+                    egui::RichText::new("Click any node on the canvas to inspect or edit its details.")
                         .small()
                         .weak(),
                 );
@@ -703,7 +703,7 @@ impl eframe::App for MoiraiFlowApp {
                 });
             });
 
-        // Central Interactive Node Canvas
+        // Central Interactive 2D Node Canvas
         egui::CentralPanel::default()
             .frame(egui::Frame::none().fill(egui::Color32::from_rgb(18, 21, 28)))
             .show(ctx, |ui| {
@@ -719,13 +719,13 @@ impl MoiraiFlowApp {
             return;
         }
 
-        egui::Window::new("⚙ AI & 인도 시장 데이터 설정")
+        egui::Window::new("⚙ AI & Indian Market Data Settings")
             .open(&mut open)
             .resizable(true)
-            .default_width(500.0)
+            .default_width(520.0)
             .show(ctx, |ui| {
-                ui.strong("1. 인도 시장 데이터 소스 (PromptWaves NSE .NS)");
-                egui::ComboBox::from_label("시장 데이터")
+                ui.strong("1. Indian Market Data Source (PromptWaves NSE .NS)");
+                egui::ComboBox::from_label("Market Source")
                     .selected_text(self.ai_config.market_source.label())
                     .show_ui(ui, |ui| {
                         for src in [
@@ -747,12 +747,12 @@ impl MoiraiFlowApp {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.ai_config.upstox_access_token)
                                 .password(!self.show_api_key)
-                                .desired_width(280.0),
+                                .desired_width(290.0),
                         );
                     });
                     ui.label(
                         egui::RichText::new(
-                            "⚠️ Upstox 이용약관 준수: 개인용(Personal Use)으로만 사용 가능하며 상업적 재배포가 금지됩니다. (환경변수 UPSTOX_ACCESS_TOKEN 폴백 지원)",
+                            "Upstox ToS Notice: Restricted to personal non-commercial use by the account holder; redistribution is prohibited (env fallback: UPSTOX_ACCESS_TOKEN).",
                         )
                         .small()
                         .color(egui::Color32::from_rgb(245, 195, 95)),
@@ -760,7 +760,7 @@ impl MoiraiFlowApp {
                 } else {
                     ui.label(
                         egui::RichText::new(
-                            "yfinance / Yahoo REST는 API 키 없이 인도 NSE(.NS) 실시간·과거 OHLCV 및 3개월 최대낙폭을 계산합니다.",
+                            "yfinance / Yahoo REST fetches live & 3-month historical NSE (.NS) OHLCV and empirical max drawdown without an API key.",
                         )
                         .small()
                         .weak(),
@@ -768,11 +768,11 @@ impl MoiraiFlowApp {
                 }
 
                 ui.separator();
-                ui.strong("2. 외부 AI API 설정 (3인 토론 & 설명 생성)");
+                ui.strong("2. External AI API Settings (3-Agent Debate & Summary)");
                 ui.label(
                     egui::RichText::new(
-                        "Sentinel(인젝션 차단)과 Fact-Checker(인용 검증)는 항상 로컬 보안 규칙으로 실행되며, \
-                        외부 AI API는 3인 토론 생성 및 초보 투자자 설명 요약에 적용됩니다.",
+                        "Sentinel (injection defense) and Fact-Checker (citation audit) always execute deterministically in Rust; \
+                        external LLMs synthesize grounded debate arguments and plain-English explanations.",
                     )
                     .small()
                     .weak(),
@@ -780,7 +780,7 @@ impl MoiraiFlowApp {
                 ui.add_space(8.0);
 
                 let current_provider = self.ai_config.provider;
-                egui::ComboBox::from_label("AI 제공자")
+                egui::ComboBox::from_label("AI Provider")
                     .selected_text(current_provider.label())
                     .show_ui(ui, |ui| {
                         for p in [
@@ -807,7 +807,7 @@ impl MoiraiFlowApp {
                         ui.label("Base URL:");
                         ui.add(
                             egui::TextEdit::singleline(&mut self.ai_config.base_url)
-                                .desired_width(340.0),
+                                .desired_width(350.0),
                         );
                     });
                     ui.horizontal(|ui| {
@@ -815,17 +815,17 @@ impl MoiraiFlowApp {
                         ui.add(
                             egui::TextEdit::singleline(&mut self.ai_config.api_key)
                                 .password(!self.show_api_key)
-                                .desired_width(285.0),
+                                .desired_width(295.0),
                         );
-                        ui.checkbox(&mut self.show_api_key, "표시");
+                        ui.checkbox(&mut self.show_api_key, "Show");
                     });
                     ui.checkbox(
                         &mut self.ai_config.remember_api_key,
-                        "디스크에 API Key 저장 (해제 시 메모리·환경변수만 사용)",
+                        "Persist API Key on disk (leave unchecked to use memory / env vars only)",
                     );
                     ui.label(
                         egui::RichText::new(
-                            "비워두면 환경변수(OPENAI_API_KEY / GEMINI_API_KEY / ANTHROPIC_API_KEY)를 자동 사용합니다.",
+                            "If left blank, falls back to OPENAI_API_KEY / GEMINI_API_KEY / ANTHROPIC_API_KEY.",
                         )
                         .small()
                         .weak(),
@@ -834,7 +834,7 @@ impl MoiraiFlowApp {
                     ui.add_space(6.0);
                     ui.group(|ui| {
                         ui.horizontal(|ui| {
-                            ui.label("적용 모델:");
+                            ui.label("Active Model:");
                             ui.add(
                                 egui::TextEdit::singleline(&mut self.ai_config.model)
                                     .desired_width(225.0),
@@ -844,9 +844,9 @@ impl MoiraiFlowApp {
                                 .add_enabled(
                                     !fetching_models,
                                     egui::Button::new(if fetching_models {
-                                        "[조회 중...]"
+                                        "[Querying...]"
                                     } else {
-                                        "API 모델 목록 조회"
+                                        "Fetch API Models"
                                     }),
                                 )
                                 .clicked()
@@ -867,9 +867,9 @@ impl MoiraiFlowApp {
                             .collect();
 
                         ui.horizontal(|ui| {
-                            ui.label(format!("모델 선택 ({}개):", filtered_models.len()));
+                            ui.label(format!("Select Model ({}):", filtered_models.len()));
                             egui::ComboBox::from_id_salt("fetched_model_selector")
-                                .width(240.0)
+                                .width(250.0)
                                 .selected_text(&self.ai_config.model)
                                 .show_ui(ui, |ui| {
                                     for m in &filtered_models {
@@ -885,13 +885,15 @@ impl MoiraiFlowApp {
 
                         if self.available_models.len() > 6 {
                             ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new("모델 검색 필터:").small());
+                                ui.label(egui::RichText::new("Filter Models:").small());
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.model_filter)
-                                        .hint_text("예: gemini-2.5, gpt-4o, claude...")
-                                        .desired_width(220.0),
+                                        .hint_text("e.g. gemini-2.5, gpt-4o, claude...")
+                                        .desired_width(225.0),
                                 );
-                                if !self.model_filter.is_empty() && ui.small_button("지우기").clicked() {
+                                if !self.model_filter.is_empty()
+                                    && ui.small_button("Clear").clicked()
+                                {
                                     self.model_filter.clear();
                                 }
                             });
@@ -905,11 +907,11 @@ impl MoiraiFlowApp {
                     );
                     ui.add(
                         egui::Slider::new(&mut self.ai_config.timeout_secs, 5..=60)
-                            .text("Timeout (초)"),
+                            .text("Timeout (sec)"),
                     );
                 } else {
                     ui.group(|ui| {
-                        ui.label("외부 API 키 없이 내장 규칙 엔진으로 즉시 시뮬레이션합니다.");
+                        ui.label("Runs offline deterministic simulation immediately with zero API keys required.");
                     });
                 }
 
@@ -920,9 +922,9 @@ impl MoiraiFlowApp {
                         .add_enabled(
                             !testing,
                             egui::Button::new(if testing {
-                                "테스트 중..."
+                                "Testing..."
                             } else {
-                                "연결 테스트"
+                                "Test Connection"
                             }),
                         )
                         .clicked()
@@ -930,13 +932,13 @@ impl MoiraiFlowApp {
                         self.start_connection_test(ctx);
                     }
 
-                    if ui.button("설정 저장").clicked() {
+                    if ui.button("Save Settings").clicked() {
                         match ai_client::save_settings(&self.ai_config) {
                             Ok(()) => {
                                 let msg = if self.ai_config.remember_api_key {
-                                    "설정이 moirai_settings.json에 저장되었습니다 (API Key 포함)."
+                                    "Settings saved to moirai_settings.json (including API Key)."
                                 } else {
-                                    "설정이 저장되었습니다 (보안을 위해 API Key는 디스크에서 제외됨)."
+                                    "Settings saved (API Key redacted from disk for security)."
                                 };
                                 self.ai_status_msg = Some((false, msg.to_string()));
                             }
@@ -946,9 +948,10 @@ impl MoiraiFlowApp {
                         }
                     }
 
-                    if ui.button("기본값 복원").clicked() {
+                    if ui.button("Restore Defaults").clicked() {
                         let p = self.ai_config.provider;
                         self.ai_config.apply_provider_defaults(p);
+                        self.available_models = ai_client::preset_models_for_provider(p);
                     }
                 });
 
@@ -995,13 +998,9 @@ impl MoiraiFlowApp {
 
         let painter = ui.painter_at(canvas_rect);
 
-        // Draw dot grid
         draw_dot_grid(&painter, canvas_rect, self.pan, self.zoom);
-
-        // Draw Bezier connections between pipeline nodes
         self.draw_pipeline_edges(&painter, canvas_origin);
 
-        // Draw & interact with each node
         let mut dragged_idx: Option<(usize, egui::Vec2)> = None;
         let mut clicked_kind: Option<NodeKind> = None;
 
@@ -1035,12 +1034,11 @@ impl MoiraiFlowApp {
             self.nodes[idx].pos += delta;
         }
 
-        // Bottom-left canvas hint overlay
         let hint_pos = egui::pos2(canvas_rect.min.x + 12.0, canvas_rect.max.y - 24.0);
         painter.text(
             hint_pos,
             egui::Align2::LEFT_BOTTOM,
-            "드래그: 캔버스 이동 / 노드 배치  |  휠: 줌  |  클릭: 우측 인스펙터 상세 보기",
+            "Drag: Pan Canvas / Move Nodes  |  Scroll: Zoom  |  Click Node: Inspect Details on Right",
             egui::FontId::proportional(12.0),
             egui::Color32::from_rgb(130, 140, 160),
         );
@@ -1069,56 +1067,60 @@ impl MoiraiFlowApp {
                 NodeKind::Input,
                 NodeKind::Sentinel,
                 egui::Color32::from_rgb(140, 175, 230),
-                format!("원문 {}건", s.total_received),
+                format!("{} Raw Docs", s.total_received),
                 false,
             ),
             (
                 NodeKind::Sentinel,
                 NodeKind::Bull,
                 sentinel_color,
-                format!("{}문단 [DOC:P#]", s.passed_passages.len()),
+                format!("{} Passages [DOC:P#]", s.passed_passages.len()),
                 false,
             ),
             (
                 NodeKind::Sentinel,
                 NodeKind::Bear,
                 sentinel_color,
-                "정제 근거".to_string(),
+                "Tagged Evidence".to_string(),
                 false,
             ),
             (
                 NodeKind::Sentinel,
                 NodeKind::MacroQuant,
                 sentinel_color,
-                "거시 지표".to_string(),
+                "Macro Signals".to_string(),
                 false,
             ),
             (
                 NodeKind::Bull,
                 NodeKind::Judge,
                 egui::Color32::from_rgb(95, 210, 135),
-                format!("주장 {}건", self.result.debate.bull_claims.len()),
+                format!("{} Claims", self.result.debate.bull_claims.len()),
                 false,
             ),
             (
                 NodeKind::Bear,
                 NodeKind::Judge,
                 egui::Color32::from_rgb(240, 105, 105),
-                format!("주장 {}건", self.result.debate.bear_claims.len()),
+                format!("{} Claims", self.result.debate.bear_claims.len()),
                 false,
             ),
             (
                 NodeKind::MacroQuant,
                 NodeKind::Judge,
                 egui::Color32::from_rgb(110, 180, 255),
-                format!("주장 {}건", self.result.debate.macro_claims.len()),
+                format!("{} Claims", self.result.debate.macro_claims.len()),
                 false,
             ),
             (
                 NodeKind::Judge,
                 NodeKind::Portfolio,
                 judge_color,
-                format!("확률 {:.0}% · Brier {:.2}", j.calibrated_bull_prob * 100.0, j.expected_brier_score),
+                format!(
+                    "Prob {:.0}% | Brier {:.2}",
+                    j.calibrated_bull_prob * 100.0,
+                    j.expected_brier_score
+                ),
                 false,
             ),
         ];
@@ -1133,14 +1135,22 @@ impl MoiraiFlowApp {
                     None
                 }
             });
-            draw_bezier_wire(painter, from_p, to_p, color, &label, self.zoom, dashed, pulse);
+            draw_bezier_wire(
+                painter, from_p, to_p, color, &label, self.zoom, dashed, pulse,
+            );
         }
 
-        // Cross-verification reference wire from Sentinel -> Judge (top arc)
+        // Cross-verification reference arc from Sentinel -> Judge
         let s_top = self.node_pos(NodeKind::Sentinel);
         let j_top = self.node_pos(NodeKind::Judge);
-        let p0 = self.world_to_screen(origin, egui::pos2(s_top.pos.x + s_top.size.x * 0.5, s_top.pos.y));
-        let p3 = self.world_to_screen(origin, egui::pos2(j_top.pos.x + j_top.size.x * 0.5, j_top.pos.y));
+        let p0 = self.world_to_screen(
+            origin,
+            egui::pos2(s_top.pos.x + s_top.size.x * 0.5, s_top.pos.y),
+        );
+        let p3 = self.world_to_screen(
+            origin,
+            egui::pos2(j_top.pos.x + j_top.size.x * 0.5, j_top.pos.y),
+        );
         let lift = 95.0 * self.zoom;
         let p1 = egui::pos2(p0.x + 80.0 * self.zoom, p0.y - lift);
         let p2 = egui::pos2(p3.x - 80.0 * self.zoom, p3.y - lift);
@@ -1155,7 +1165,7 @@ impl MoiraiFlowApp {
             painter,
             [p0, p1, p2, p3],
             egui::Color32::from_rgba_unmultiplied(190, 145, 255, 180),
-            "Gate 2: 원문 ID 교차 검증",
+            "Gate 2: Doc ID & Alignment Cross-Check",
             self.zoom,
             true,
             arc_pulse,
@@ -1220,7 +1230,6 @@ impl MoiraiFlowApp {
             egui::Stroke::new(border_width, border_color),
         );
 
-        // Header bar
         let header_h = 28.0 * self.zoom;
         let header_rect = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), header_h));
         painter.rect_filled(
@@ -1241,7 +1250,6 @@ impl MoiraiFlowApp {
             egui::Color32::from_rgb(238, 242, 250),
         );
 
-        // Port dots
         let port_r = 4.5 * self.zoom;
         if node.kind != NodeKind::Input {
             let in_p = egui::pos2(rect.min.x, rect.center().y);
@@ -1252,7 +1260,6 @@ impl MoiraiFlowApp {
             painter.circle_filled(out_p, port_r, node.kind.accent());
         }
 
-        // Body summary lines
         let lines = self.node_summary_lines(node.kind);
         let mut y = header_rect.max.y + 10.0 * self.zoom;
         let line_step = 18.0 * self.zoom;
@@ -1277,60 +1284,63 @@ impl MoiraiFlowApp {
 
         match kind {
             NodeKind::Input => vec![
-                (format!("수신 피드: {}건", self.feeds.len()), normal),
+                (format!("Input Feeds: {} items", self.feeds.len()), normal),
                 (
                     format!(
-                        "종목≤{:.0}% · 섹터≤{:.0}%",
+                        "Pos <= {:.0}% | Sector <= {:.0}%",
                         self.constraints.max_position_pct, self.constraints.max_sector_pct
                     ),
                     muted,
                 ),
                 (
-                    format!("최대 낙폭 제한: {:.1}%", self.constraints.max_drawdown_pct),
+                    format!("Max Drawdown Cap: {:.1}%", self.constraints.max_drawdown_pct),
                     amber,
                 ),
             ],
             NodeKind::Sentinel => {
                 let s = &self.result.sentinel;
                 vec![
-                    (format!("통과 문단: {}개 [DOC:P#]", s.passed_passages.len()), green),
                     (
-                        format!("위험 격리: {}건", s.quarantined.len()),
+                        format!("Passed: {} passages [DOC:P#]", s.passed_passages.len()),
+                        green,
+                    ),
+                    (
+                        format!("Quarantined: {} items", s.quarantined.len()),
                         if s.quarantined.is_empty() { muted } else { red },
                     ),
-                    ("인젝션·루머·과장광고 차단".to_string(), muted),
+                    ("Blocks injections, rumors & hype".to_string(), muted),
                 ]
             }
             NodeKind::Bull => {
                 let claims = &self.result.debate.bull_claims;
                 let uncited = claims.iter().filter(|c| c.citation.is_none()).count();
                 vec![
-                    (format!("제출 주장: {}건", claims.len()), green),
+                    (format!("Submitted Claims: {}", claims.len()), green),
                     (
                         if uncited > 0 {
-                            format!("무인용(환각): {}건 감지", uncited)
+                            format!("Uncited Hallucinations: {}", uncited)
                         } else {
-                            "모든 주장 인용 포함".to_string()
+                            "All claims carry citations".to_string()
                         },
                         if uncited > 0 { red } else { muted },
                     ),
-                    ("관점: 성장·수요 모멘텀".to_string(), muted),
+                    ("Focus: Growth & demand momentum".to_string(), muted),
                 ]
             }
             NodeKind::Bear => {
                 let claims = &self.result.debate.bear_claims;
                 vec![
-                    (format!("제출 주장: {}건", claims.len()), red),
-                    ("관점: 하방·신용·마진 리스크".to_string(), muted),
-                    ("태깅 문단 기반 반론".to_string(), muted),
+                    (format!("Submitted Claims: {}", claims.len()), red),
+                    ("Focus: Margin & credit risk".to_string(), muted),
+                    ("Grounded counter-arguments".to_string(), muted),
                 ]
             }
             NodeKind::MacroQuant => {
                 let claims = &self.result.debate.macro_claims;
                 vec![
-                    (format!("제출 주장: {}건", claims.len()), normal),
-                    ("관점: 금리·물가·유동성 레짐".to_string(), muted),
-                    ("타이브레이커 기준 앵커".to_string(), muted),
+                    (format!("Submitted Claims: {}", claims.len()), normal),
+                    ("Focus: RBI rates, CPI & NIFTY".to_string(), muted),
+                    ("Tie-breaker regime anchor".to_string(), muted),
                 ]
             }
             NodeKind::Judge => {
@@ -1341,10 +1351,10 @@ impl MoiraiFlowApp {
                     MarketDirection::Bearish => red,
                 };
                 vec![
-                    (format!("판결: {}", j.direction.label()), dir_color),
+                    (format!("Verdict: {}", j.direction.label()), dir_color),
                     (
                         format!(
-                            "상승확률 {:.1}% · Brier {:.3}",
+                            "Bull Prob {:.1}% | Brier {:.3}",
                             j.calibrated_bull_prob * 100.0,
                             j.expected_brier_score
                         ),
@@ -1352,7 +1362,7 @@ impl MoiraiFlowApp {
                     ),
                     (
                         format!(
-                            "폐기 {}건 · 타이브레이커 {}",
+                            "Discarded {} | Tie-Breaker {}",
                             j.discarded_count,
                             if j.tie_breaker_triggered { "ON" } else { "OFF" }
                         ),
@@ -1365,14 +1375,18 @@ impl MoiraiFlowApp {
                 vec![
                     (
                         format!(
-                            "예상 낙폭: {:.1}% ({})",
+                            "Est. Drawdown: {:.1}% ({})",
                             p.portfolio_est_drawdown_pct,
-                            if p.constraints_satisfied { "준수" } else { "초과" }
+                            if p.constraints_satisfied {
+                                "OK"
+                            } else {
+                                "Adjusted"
+                            }
                         ),
                         if p.constraints_satisfied { green } else { amber },
                     ),
-                    (format!("편입 자산: {}개", p.allocations.len()), normal),
-                    ("초보 설명 & 유의 고지 생성".to_string(), muted),
+                    (format!("NSE Holdings: {} assets", p.allocations.len()), normal),
+                    ("Beginner guide & ToS disclaimer".to_string(), muted),
                 ]
             }
         }
@@ -1388,11 +1402,11 @@ impl MoiraiFlowApp {
         );
         ui.add_space(6.0);
 
-        ui.strong("실시간·과거 인도 NSE 시장 데이터 (.NS)");
+        ui.strong("Live & Historical Indian NSE Market Data (.NS)");
         ui.group(|ui| {
             ui.label(
                 egui::RichText::new(format!(
-                    "출처: {} ({})",
+                    "Source: {} ({})",
                     self.market_snapshot.source, self.market_snapshot.fetched_at
                 ))
                 .small()
@@ -1414,7 +1428,7 @@ impl MoiraiFlowApp {
                     );
                     ui.label(
                         egui::RichText::new(format!(
-                            "| 1M {:+.1}% | 3M낙폭 {:.1}%",
+                            "| 1M {:+.1}% | 3M DD {:.1}%",
                             q.month_return_pct, q.max_drawdown_3m_pct
                         ))
                         .small()
@@ -1425,25 +1439,25 @@ impl MoiraiFlowApp {
         });
         ui.add_space(6.0);
 
-        ui.strong("포트폴리오 리스크 제약조건");
+        ui.strong("Portfolio Risk Guardrails");
         ui.group(|ui| {
             let mut changed = false;
             changed |= ui
                 .add(
                     egui::Slider::new(&mut self.constraints.max_position_pct, 10.0..=50.0)
-                        .text("단일 종목 최대 (%)"),
+                        .text("Max Single Position (%)"),
                 )
                 .changed();
             changed |= ui
                 .add(
                     egui::Slider::new(&mut self.constraints.max_sector_pct, 15.0..=70.0)
-                        .text("단일 섹터 최대 (%)"),
+                        .text("Max Sector Weight (%)"),
                 )
                 .changed();
             changed |= ui
                 .add(
                     egui::Slider::new(&mut self.constraints.max_drawdown_pct, 3.0..=25.0)
-                        .text("최대 낙폭 제한 (%)"),
+                        .text("Max Drawdown Limit (%)"),
                 )
                 .changed();
             if changed {
@@ -1452,20 +1466,20 @@ impl MoiraiFlowApp {
         });
 
         ui.add_space(8.0);
-        ui.strong(format!("입력 뉴스·소셜 피드 ({}건)", self.feeds.len()));
+        ui.strong(format!("Input News & Social Feeds ({} items)", self.feeds.len()));
         let mut remove_idx = None;
         for (i, item) in self.feeds.iter().enumerate() {
             ui.group(|ui| {
                 ui.horizontal(|ui| {
                     ui.strong(format!("[{}] {}", item.doc_id, item.title));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("삭제").clicked() {
+                        if ui.small_button("Delete").clicked() {
                             remove_idx = Some(i);
                         }
                     });
                 });
                 ui.label(
-                    egui::RichText::new(format!("{} · {}", item.source, item.source_type.label()))
+                    egui::RichText::new(format!("{} | {}", item.source, item.source_type.label()))
                         .small()
                         .weak(),
                 );
@@ -1480,17 +1494,17 @@ impl MoiraiFlowApp {
 
         ui.add_space(8.0);
         ui.group(|ui| {
-            ui.strong("+ 새 피드 직접 추가");
+            ui.strong("+ Add Custom Feed Item");
             ui.horizontal(|ui| {
-                ui.label("문서 ID:");
+                ui.label("Doc ID:");
                 ui.text_edit_singleline(&mut self.new_doc_id);
             });
             ui.horizontal(|ui| {
-                ui.label("제목:");
+                ui.label("Title:");
                 ui.text_edit_singleline(&mut self.new_title);
             });
             ui.horizontal(|ui| {
-                ui.label("출처:");
+                ui.label("Source:");
                 ui.text_edit_singleline(&mut self.new_source);
             });
             egui::ComboBox::from_id_salt("inspector_source_type")
@@ -1506,14 +1520,14 @@ impl MoiraiFlowApp {
                         ui.selectable_value(&mut self.new_source_type, st, label);
                     }
                 });
-            ui.label("본문:");
+            ui.label("Content:");
             ui.text_edit_multiline(&mut self.new_content);
-            if ui.button("피드 추가 및 재실행").clicked()
+            if ui.button("Add Feed & Re-Evaluate").clicked()
                 && !self.new_doc_id.trim().is_empty()
                 && !self.new_content.trim().is_empty()
             {
                 let title = if self.new_title.trim().is_empty() {
-                    "사용자 추가 피드".to_string()
+                    "Custom User Feed".to_string()
                 } else {
                     self.new_title.trim().to_string()
                 };
@@ -1535,12 +1549,15 @@ impl MoiraiFlowApp {
     fn render_sentinel_inspector(&self, ui: &mut egui::Ui) {
         let s = &self.result.sentinel;
         ui.label(
-            egui::RichText::new(format!("격리·차단된 위험 피드 ({}건)", s.quarantined.len()))
-                .strong()
-                .color(egui::Color32::from_rgb(245, 110, 110)),
+            egui::RichText::new(format!(
+                "Quarantined / Blocked Threats ({} items)",
+                s.quarantined.len()
+            ))
+            .strong()
+            .color(egui::Color32::from_rgb(245, 110, 110)),
         );
         if s.quarantined.is_empty() {
-            ui.label("차단된 항목이 없습니다.");
+            ui.label("No items quarantined.");
         } else {
             for q in &s.quarantined {
                 ui.group(|ui| {
@@ -1550,11 +1567,15 @@ impl MoiraiFlowApp {
                             .color(egui::Color32::from_rgb(255, 110, 110)),
                     );
                     ui.label(
-                        egui::RichText::new(format!("[{} · {}] {}", q.doc_id, q.source, q.title))
+                        egui::RichText::new(format!("[{} | {}] {}", q.doc_id, q.source, q.title))
                             .strong(),
                     );
                     ui.label(egui::RichText::new(q.reason.detail()).small());
-                    ui.label(egui::RichText::new(format!("발췌: {}", q.snippet)).small().weak());
+                    ui.label(
+                        egui::RichText::new(format!("Excerpt: {}", q.snippet))
+                            .small()
+                            .weak(),
+                    );
                 });
                 ui.add_space(3.0);
             }
@@ -1562,9 +1583,12 @@ impl MoiraiFlowApp {
 
         ui.add_space(8.0);
         ui.label(
-            egui::RichText::new(format!("검증 통과 & 태깅된 문단 ({}개)", s.passed_passages.len()))
-                .strong()
-                .color(egui::Color32::from_rgb(100, 215, 140)),
+            egui::RichText::new(format!(
+                "Verified & Tagged Passages ({} passages)",
+                s.passed_passages.len()
+            ))
+            .strong()
+            .color(egui::Color32::from_rgb(100, 215, 140)),
         );
         for p in &s.passed_passages {
             ui.group(|ui| {
@@ -1576,9 +1600,9 @@ impl MoiraiFlowApp {
                     );
                     ui.label(egui::RichText::new(&p.source).weak());
                     let stance = match p.stance_hint {
-                        EvidenceStance::Positive => "긍정 근거",
-                        EvidenceStance::Negative => "부정 근거",
-                        EvidenceStance::MacroNeutral => "거시/중립",
+                        EvidenceStance::Positive => "Positive",
+                        EvidenceStance::Negative => "Negative",
+                        EvidenceStance::MacroNeutral => "Macro / Neutral",
                     };
                     ui.label(egui::RichText::new(format!("({})", stance)).small());
                 });
@@ -1589,17 +1613,20 @@ impl MoiraiFlowApp {
     }
 
     fn render_debate_inspector(&self, ui: &mut egui::Ui, role: AgentRole, claims: &[DebateClaim]) {
-        ui.label(format!("{} 제출 주장 ({}건)", role.label(), claims.len()));
+        ui.label(format!("{} Claims ({})", role.label(), claims.len()));
         ui.add_space(4.0);
         if claims.is_empty() {
-            ui.label("제출된 주장이 없습니다.");
+            ui.label("No claims submitted by this agent.");
             return;
         }
         for c in claims {
             ui.group(|ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(&c.claim_id);
-                    ui.label(egui::RichText::new(format!("확신도 {:.0}%", c.confidence * 100.0)).small());
+                    ui.label(
+                        egui::RichText::new(format!("Confidence {:.0}%", c.confidence * 100.0))
+                            .small(),
+                    );
                     match &c.citation {
                         Some(cite) => {
                             ui.label(
@@ -1610,7 +1637,7 @@ impl MoiraiFlowApp {
                         }
                         None => {
                             ui.label(
-                                egui::RichText::new("[인용 없음!]")
+                                egui::RichText::new("[UNCITED!]")
                                     .small()
                                     .color(egui::Color32::from_rgb(245, 110, 110)),
                             );
@@ -1632,21 +1659,21 @@ impl MoiraiFlowApp {
                 MarketDirection::Bearish => egui::Color32::from_rgb(245, 115, 115),
             };
             ui.label(
-                egui::RichText::new(format!("최종 방향성: {}", j.direction.label()))
+                egui::RichText::new(format!("Final Verdict: {}", j.direction.label()))
                     .strong()
                     .color(dir_color),
             );
             ui.label(format!(
-                "보정 상승 확률: {:.1}%  |  Brier Score 예상: {:.3}",
+                "Calibrated Bull Prob: {:.1}%  |  Expected Brier Score: {:.3}",
                 j.calibrated_bull_prob * 100.0,
                 j.expected_brier_score
             ));
             ui.label(format!(
-                "검증 점수 — Bull {:.2} / Bear {:.2} / Macro {:.2}",
+                "Verified Scores - Bull {:.2} / Bear {:.2} / Macro {:.2}",
                 j.verified_bull_score, j.verified_bear_score, j.verified_macro_score
             ));
             ui.label(
-                egui::RichText::new(format!("타이브레이커: {}", j.tie_breaker_reason))
+                egui::RichText::new(format!("Tie-Breaker: {}", j.tie_breaker_reason))
                     .small()
                     .color(if j.tie_breaker_triggered {
                         egui::Color32::from_rgb(245, 195, 85)
@@ -1657,7 +1684,10 @@ impl MoiraiFlowApp {
         });
 
         ui.add_space(8.0);
-        ui.strong(format!("교차 검증 로그 (폐기 {}건)", j.discarded_count));
+        ui.strong(format!(
+            "Citation Cross-Verification Audit (Discarded: {})",
+            j.discarded_count
+        ));
         for rec in &j.records {
             ui.group(|ui| {
                 ui.horizontal_wrapped(|ui| {
@@ -1694,9 +1724,9 @@ impl MoiraiFlowApp {
         ui.group(|ui| {
             ui.label(
                 egui::RichText::new(if p.constraints_satisfied {
-                    "제약조건 모두 준수"
+                    "All Risk Guardrails Satisfied"
                 } else {
-                    "제약조건 일부 조정됨"
+                    "Guardrails Adjusted with Cash Reserve"
                 })
                 .strong()
                 .color(if p.constraints_satisfied {
@@ -1706,7 +1736,7 @@ impl MoiraiFlowApp {
                 }),
             );
             ui.label(format!(
-                "예상 최대 낙폭: {:.1}% (허용 한도 {:.1}%)",
+                "Estimated Max Drawdown: {:.1}% (Limit {:.1}%)",
                 p.portfolio_est_drawdown_pct, self.constraints.max_drawdown_pct
             ));
             for note in &p.constraint_notes {
@@ -1715,7 +1745,7 @@ impl MoiraiFlowApp {
         });
 
         ui.add_space(6.0);
-        ui.strong("모의 자산 배분");
+        ui.strong("Simulated NSE Portfolio Allocation");
         for alloc in &p.allocations {
             ui.group(|ui| {
                 ui.horizontal(|ui| {
@@ -1730,13 +1760,13 @@ impl MoiraiFlowApp {
                 );
                 let price_info = match (alloc.last_price_inr, alloc.month_return_pct) {
                     (Some(px), Some(m_ret)) => {
-                        format!("₹{:.2} (1M {:+.1}%) · ", px, m_ret)
+                        format!("₹{:.2} (1M {:+.1}%) | ", px, m_ret)
                     }
                     _ => String::new(),
                 };
                 ui.label(
                     egui::RichText::new(format!(
-                        "{}[{}] 3M최대낙폭 {:.1}% · {}",
+                        "{}[{}] 3M Max DD {:.1}% | {}",
                         price_info, alloc.sector, alloc.est_max_drawdown_pct, alloc.rationale
                     ))
                     .small()
@@ -1747,7 +1777,7 @@ impl MoiraiFlowApp {
         }
 
         ui.add_space(6.0);
-        ui.strong("초보 투자자용 쉬운 설명");
+        ui.strong("Plain-English Explanation for Beginner Investors");
         ui.group(|ui| {
             ui.label(&p.beginner_explanation);
         });
@@ -1845,7 +1875,7 @@ fn draw_bezier_points(
         );
     }
 
-    // Arrowhead at target
+    // Arrowhead at target port
     let tip = pts[3];
     let prev = curve_pts[segments - 1];
     let dir = (tip - prev).normalized();
@@ -1860,7 +1890,7 @@ fn draw_bezier_points(
         egui::Stroke::NONE,
     ));
 
-    // Midpoint label pill
+    // Midpoint status badge pill
     if !label.is_empty() {
         let mid = eval_cubic_bezier(pts, 0.5);
         let font = egui::FontId::proportional((10.5 * zoom).max(8.0));
@@ -1896,31 +1926,26 @@ fn eval_cubic_bezier(p: [egui::Pos2; 4], t: f32) -> egui::Pos2 {
     v.to_pos2()
 }
 
-fn setup_korean_fonts(ctx: &egui::Context) {
+/// Loads clean Windows UI fonts supporting INR symbol (₹) and crisp UI typography.
+fn setup_system_fonts(ctx: &egui::Context) {
     let candidates = [
+        r"C:\Windows\Fonts\segoeui.ttf",
+        r"C:\Windows\Fonts\arial.ttf",
         r"C:\Windows\Fonts\malgun.ttf",
-        r"C:\Windows\Fonts\malgunbd.ttf",
-        r"C:\Windows\Fonts\gulim.ttc",
-        r"C:\Windows\Fonts\NanumGothic.ttf",
     ];
 
     for path in candidates {
         if let Ok(bytes) = std::fs::read(path) {
             let mut fonts = egui::FontDefinitions::default();
             fonts.font_data.insert(
-                "korean_font".to_owned(),
+                "system_ui_font".to_owned(),
                 egui::FontData::from_owned(bytes).into(),
             );
             fonts
                 .families
                 .entry(egui::FontFamily::Proportional)
                 .or_default()
-                .insert(0, "korean_font".to_owned());
-            fonts
-                .families
-                .entry(egui::FontFamily::Monospace)
-                .or_default()
-                .insert(0, "korean_font".to_owned());
+                .insert(0, "system_ui_font".to_owned());
             ctx.set_fonts(fonts);
             break;
         }

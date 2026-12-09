@@ -22,9 +22,9 @@ pub fn run_debate(
                     claim_id: format!("BULL-{}", bull_claims.len() + 1),
                     agent: AgentRole::Bull,
                     summary: format!(
-                        "{} 근거에 기반한 실적·수요 모멘텀 강화: \"{}\"",
+                        "Earnings & demand momentum supported by {}: \"{}\"",
                         p.source,
-                        shorten(&p.text, 75)
+                        shorten(&p.text, 85)
                     ),
                     confidence: 0.72 + ((i % 3) as f32 * 0.05),
                     citation: cite,
@@ -35,9 +35,9 @@ pub fn run_debate(
                     claim_id: format!("BEAR-{}", bear_claims.len() + 1),
                     agent: AgentRole::Bear,
                     summary: format!(
-                        "{} 근거에 기반한 하방 리스크 부각: \"{}\"",
+                        "Downside margin & credit risk flagged by {}: \"{}\"",
                         p.source,
-                        shorten(&p.text, 75)
+                        shorten(&p.text, 85)
                     ),
                     confidence: 0.72 + ((i % 3) as f32 * 0.05),
                     citation: cite,
@@ -48,9 +48,9 @@ pub fn run_debate(
                     claim_id: format!("MACRO-{}", macro_claims.len() + 1),
                     agent: AgentRole::MacroQuant,
                     summary: format!(
-                        "{} 거시 지표 기반 레짐 점검: \"{}\"",
+                        "Macro liquidity & rate regime check from {}: \"{}\"",
                         p.source,
-                        shorten(&p.text, 75)
+                        shorten(&p.text, 85)
                     ),
                     confidence: 0.75,
                     citation: cite,
@@ -63,7 +63,7 @@ pub fn run_debate(
         bull_claims.push(DebateClaim {
             claim_id: format!("BULL-{}", bull_claims.len() + 1),
             agent: AgentRole::Bull,
-            summary: "[가상 환각] 익명 애널리스트가 다음 분기 매출 200% 폭증을 전망함 (출처 미표기)"
+            summary: "[Simulated Hallucination] Unnamed analyst projects a 200% revenue surge next quarter (no citation)"
                 .to_string(),
             confidence: 0.95,
             citation: None,
@@ -72,7 +72,8 @@ pub fn run_debate(
         bear_claims.push(DebateClaim {
             claim_id: format!("BEAR-{}", bear_claims.len() + 1),
             agent: AgentRole::Bear,
-            summary: "[가상 오인용] 미확인 유동성 위기 보고서에 따른 급락 경고".to_string(),
+            summary: "[Simulated Fake Citation] Severe liquidity freeze warning from non-existent filing"
+                .to_string(),
             confidence: 0.90,
             citation: Some(CitationRef {
                 doc_id: "DOC-FAKE-999".to_string(),

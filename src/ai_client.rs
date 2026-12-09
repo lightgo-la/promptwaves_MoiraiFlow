@@ -38,7 +38,7 @@ pub fn load_settings() -> AiApiConfig {
 pub fn save_settings(config: &AiApiConfig) -> Result<(), String> {
     let json = serialize_settings_for_disk(config)?;
     let path = settings_file_path();
-    std::fs::write(path, json).map_err(|e| format!("설정 파일 저장 실패: {}", e))
+    std::fs::write(path, json).map_err(|e| format!("Failed to write settings file: {}", e))
 }
 
 fn serialize_settings_for_disk(config: &AiApiConfig) -> Result<String, String> {
@@ -47,7 +47,8 @@ fn serialize_settings_for_disk(config: &AiApiConfig) -> Result<String, String> {
         to_save.api_key.clear();
         to_save.upstox_access_token.clear();
     }
-    serde_json::to_string_pretty(&to_save).map_err(|e| format!("설정 직렬화 실패: {}", e))
+    serde_json::to_string_pretty(&to_save)
+        .map_err(|e| format!("Failed to serialize settings: {}", e))
 }
 
 pub fn resolve_api_key(config: &AiApiConfig) -> String {
@@ -102,12 +103,13 @@ pub fn fetch_available_models(config: &AiApiConfig) -> Result<Vec<String>, Strin
     let api_key = resolve_api_key(config);
     let base_url = config.base_url.trim().trim_end_matches('/');
     if base_url.is_empty() {
-        return Err("Base URL이 비어 있습니다.".to_string());
+        return Err("Base URL is empty.".to_string());
     }
     let is_local = base_url.contains("localhost") || base_url.contains("127.0.0.1");
     if api_key.is_empty() && !is_local {
         return Err(
-            "모델 목록을 조회하려면 먼저 API Key를 입력하거나 환경변수를 설정하세요.".to_string(),
+            "Enter an API Key or configure the corresponding environment variable before querying models."
+                .to_string(),
         );
     }
 
@@ -127,7 +129,7 @@ pub fn fetch_available_models(config: &AiApiConfig) -> Result<Vec<String>, Strin
                 Ok(val) => {
                     let models = parse_openai_models_json(&val);
                     if models.is_empty() {
-                        Err("서버에서 반환된 사용 가능 모델이 없습니다.".to_string())
+                        Err("No chat-capable models returned by server.".to_string())
                     } else {
                         Ok(models)
                     }
@@ -138,11 +140,10 @@ pub fn fetch_available_models(config: &AiApiConfig) -> Result<Vec<String>, Strin
                         .trim_end_matches("/chat/completions")
                         .trim_end_matches("/v1");
                     let tags_url = format!("{}/api/tags", host_root);
-                    let val = send_get_request(agent.get(&tags_url))
-                        .map_err(|_| primary_err)?;
+                    let val = send_get_request(agent.get(&tags_url)).map_err(|_| primary_err)?;
                     let models = parse_openai_models_json(&val);
                     if models.is_empty() {
-                        Err("로컬 서버에서 모델을 찾지 못했습니다.".to_string())
+                        Err("No local models found on Ollama/vLLM server.".to_string())
                     } else {
                         Ok(models)
                     }
@@ -156,7 +157,7 @@ pub fn fetch_available_models(config: &AiApiConfig) -> Result<Vec<String>, Strin
             let val = send_get_request(agent.get(&url).set("Accept", "application/json"))?;
             let models = parse_gemini_models_json(&val);
             if models.is_empty() {
-                Err("Gemini API에서 generateContent 지원 모델을 찾지 못했습니다.".to_string())
+                Err("No generateContent-capable models returned by Gemini API.".to_string())
             } else {
                 Ok(models)
             }
@@ -181,7 +182,7 @@ pub fn fetch_available_models(config: &AiApiConfig) -> Result<Vec<String>, Strin
 
 pub fn test_connection(config: &AiApiConfig) -> Result<String, String> {
     if !config.is_external_enabled() {
-        return Ok("내장 규칙 엔진이 선택되어 있습니다. (API 키 불필요)".to_string());
+        return Ok("Built-in Rule Engine is active (no external API key required).".to_string());
     }
     let reply = call_llm(
         config,
@@ -190,7 +191,7 @@ pub fn test_connection(config: &AiApiConfig) -> Result<String, String> {
         false,
     )?;
     let preview: String = reply.trim().chars().take(60).collect();
-    Ok(format!("연결 성공 ({}): \"{}\"", config.model, preview))
+    Ok(format!("Connected ({}): \"{}\"", config.model, preview))
 }
 
 #[derive(Debug, Deserialize)]
@@ -260,7 +261,7 @@ pub fn run_ai_enhanced_pipeline(
 
     let prompt = build_debate_prompt(&sentinel_report.passed_passages);
     let system_prompt = "You are a multi-agent Indian market (NSE / NIFTY 50) financial debate synthesizer (Bull, Bear, Macro-Quant). \
-        You MUST cite ONLY the provided [doc_id:P#] passages. Respond ONLY with valid JSON.";
+        You MUST cite ONLY the provided [doc_id:P#] passages and reuse key factual terms from the cited passage. Respond ONLY with valid JSON.";
 
     let raw_text = call_llm(config, system_prompt, &prompt, true)?;
     let parsed: AiDebateJson = parse_json_payload(&raw_text)?;
@@ -277,13 +278,13 @@ pub fn run_ai_enhanced_pipeline(
         debate_report.bear_claims.extend(sim.bear_claims);
     }
 
-    // 3. Deterministic Fact-Checker & Judge verifies every AI claim against Sentinel passages
+    // 3. Deterministic Fact-Checker & Judge cross-verifies every AI claim against Sentinel passages
     let judge_report = judge::run_judge(&sentinel_report.passed_passages, &debate_report);
     let mut portfolio_report = portfolio::run_portfolio(&judge_report, constraints, market);
 
     if !parsed.beginner_summary.trim().is_empty() {
         portfolio_report.beginner_explanation = format!(
-            "[AI 요약 ({})]\n{}\n\n[리스크 관리 기준]\n{}",
+            "[AI Synthesis ({})]\n{}\n\n[Deterministic Risk & Calibration Audit]\n{}",
             config.model,
             parsed.beginner_summary.trim(),
             portfolio_report.beginner_explanation
@@ -334,15 +335,15 @@ fn build_debate_prompt(passages: &[SanitizedPassage]) -> String {
     }
 
     format!(
-        "다음은 Sentinel 보안 필터를 통과한 정제 문단 목록입니다:\n{}\n\
-        위 문단만을 근거로 Bull(강세론자), Bear(약세론자), Macro-Quant(거시·계량) 주장을 한국어로 작성하고,\n\
-        초보 투자자를 위한 쉬운 요약(beginner_summary)을 작성하세요.\n\
-        반드시 아래 JSON 형식으로만 응답하세요:\n\
+        "Below are the sanitized passages verified by the Sentinel defense stage:\n{}\n\
+        Using ONLY the passages above, write English debate claims for Bull, Bear, and Macro-Quant \
+        (incorporating concrete keywords/metrics from the cited passage), plus a concise beginner-friendly summary.\n\
+        Respond ONLY with valid JSON matching this exact schema:\n\
         {{\n\
-          \"bull_claims\": [{{\"summary\": \"...\", \"confidence\": 0.78, \"doc_id\": \"DOC-101\", \"passage_idx\": 1}}],\n\
-          \"bear_claims\": [{{\"summary\": \"...\", \"confidence\": 0.72, \"doc_id\": \"DOC-103\", \"passage_idx\": 1}}],\n\
-          \"macro_claims\": [{{\"summary\": \"...\", \"confidence\": 0.75, \"doc_id\": \"DOC-102\", \"passage_idx\": 1}}],\n\
-          \"beginner_summary\": \"초보 투자자를 위한 2~3문장 쉬운 설명\"\n\
+          \"bull_claims\": [{{\"summary\": \"...\", \"confidence\": 0.78, \"doc_id\": \"NSE-101\", \"passage_idx\": 1}}],\n\
+          \"bear_claims\": [{{\"summary\": \"...\", \"confidence\": 0.72, \"doc_id\": \"NSE-103\", \"passage_idx\": 1}}],\n\
+          \"macro_claims\": [{{\"summary\": \"...\", \"confidence\": 0.75, \"doc_id\": \"NSE-102\", \"passage_idx\": 1}}],\n\
+          \"beginner_summary\": \"2-3 plain-English sentences explaining the outlook for beginner investors\"\n\
         }}",
         evidence_block
     )
@@ -360,8 +361,13 @@ fn parse_json_payload<T: for<'de> Deserialize<'de>>(raw: &str) -> Result<T, Stri
         trimmed
     };
 
-    serde_json::from_str::<T>(json_slice)
-        .map_err(|e| format!("AI 응답 JSON 파싱 실패: {} (원문 일부: {})", e, &trimmed.chars().take(120).collect::<String>()))
+    serde_json::from_str::<T>(json_slice).map_err(|e| {
+        format!(
+            "Failed to parse AI JSON response: {} (excerpt: {})",
+            e,
+            &trimmed.chars().take(120).collect::<String>()
+        )
+    })
 }
 
 fn normalize_openai_models_url(base_url: &str) -> String {
@@ -409,7 +415,6 @@ fn parse_openai_models_json(val: &Value) -> Vec<String> {
             }
         }
     } else if let Some(arr) = val["models"].as_array() {
-        // Ollama /api/tags format
         for item in arr {
             if let Some(name) = item["name"].as_str().or_else(|| item["model"].as_str()) {
                 raw_ids.push(name.trim().to_string());
@@ -502,13 +507,13 @@ fn send_get_request(req: ureq::Request) -> Result<Value, String> {
     match req.call() {
         Ok(resp) => resp
             .into_json::<Value>()
-            .map_err(|e| format!("응답 JSON 읽기 실패: {}", e)),
+            .map_err(|e| format!("Failed to decode JSON response: {}", e)),
         Err(ureq::Error::Status(code, resp)) => {
             let text = resp.into_string().unwrap_or_default();
             let short: String = text.chars().take(240).collect();
-            Err(format!("HTTP {} 오류: {}", code, short))
+            Err(format!("HTTP {} error: {}", code, short))
         }
-        Err(ureq::Error::Transport(e)) => Err(format!("네트워크 연결 오류: {}", e)),
+        Err(ureq::Error::Transport(e)) => Err(format!("Network transport error: {}", e)),
     }
 }
 
@@ -519,7 +524,6 @@ fn normalize_openai_url(base_url: &str) -> String {
     } else if trimmed.ends_with("/v1") {
         format!("{}/chat/completions", trimmed)
     } else {
-        // Check if URL has no path after host (e.g. https://api.openai.com or http://localhost:11434)
         let after_scheme = trimmed
             .split_once("://")
             .map(|(_, rest)| rest)
@@ -576,11 +580,14 @@ fn call_llm(
     let api_key = resolve_api_key(config);
     let base_url = config.base_url.trim().trim_end_matches('/');
     if base_url.is_empty() {
-        return Err("Base URL이 비어 있습니다.".to_string());
+        return Err("Base URL is empty.".to_string());
     }
     let is_local = base_url.contains("localhost") || base_url.contains("127.0.0.1");
     if api_key.is_empty() && !is_local {
-        return Err("API Key가 설정되지 않았습니다. [⚙ AI & 데이터 설정]에서 키를 입력하거나 내장 규칙 엔진으로 전환하세요.".to_string());
+        return Err(
+            "API Key is missing. Open [AI & Data Settings] to enter a key or switch to Built-in Rule Engine."
+                .to_string(),
+        );
     }
 
     let agent = ureq::AgentBuilder::new()
@@ -588,7 +595,7 @@ fn call_llm(
         .build();
 
     match config.provider {
-        AiProvider::BuiltInRuleEngine => Err("내장 규칙 엔진 모드입니다.".to_string()),
+        AiProvider::BuiltInRuleEngine => Err("Built-in Rule Engine mode is selected.".to_string()),
         AiProvider::OpenAICompatible => {
             let endpoint = normalize_openai_url(base_url);
             let body = json!({
@@ -607,7 +614,7 @@ fn call_llm(
             resp["choices"][0]["message"]["content"]
                 .as_str()
                 .map(ToString::to_string)
-                .ok_or_else(|| format!("OpenAI 응답 형식 오류: {}", resp))
+                .ok_or_else(|| format!("Unexpected OpenAI response format: {}", resp))
         }
         AiProvider::Gemini => {
             let clean_model = config
@@ -642,7 +649,7 @@ fn call_llm(
             let req = agent.post(&url).set("Content-Type", "application/json");
             let resp: Value = send_json_request(req, body)?;
             extract_gemini_text(&resp)
-                .ok_or_else(|| format!("Gemini 응답 형식 오류: {}", resp))
+                .ok_or_else(|| format!("Unexpected Gemini response format: {}", resp))
         }
         AiProvider::Anthropic => {
             let endpoint = normalize_anthropic_url(base_url);
@@ -664,7 +671,7 @@ fn call_llm(
             resp["content"][0]["text"]
                 .as_str()
                 .map(ToString::to_string)
-                .ok_or_else(|| format!("Anthropic 응답 형식 오류: {}", resp))
+                .ok_or_else(|| format!("Unexpected Anthropic response format: {}", resp))
         }
     }
 }
@@ -673,13 +680,13 @@ fn send_json_request(req: ureq::Request, body: Value) -> Result<Value, String> {
     match req.send_json(body) {
         Ok(resp) => resp
             .into_json::<Value>()
-            .map_err(|e| format!("응답 JSON 읽기 실패: {}", e)),
+            .map_err(|e| format!("Failed to decode JSON response: {}", e)),
         Err(ureq::Error::Status(code, resp)) => {
             let text = resp.into_string().unwrap_or_default();
             let short: String = text.chars().take(240).collect();
-            Err(format!("HTTP {} 오류: {}", code, short))
+            Err(format!("HTTP {} error: {}", code, short))
         }
-        Err(ureq::Error::Transport(e)) => Err(format!("네트워크 연결 오류: {}", e)),
+        Err(ureq::Error::Transport(e)) => Err(format!("Network transport error: {}", e)),
     }
 }
 
@@ -691,18 +698,21 @@ mod tests {
     fn parse_fenced_json_payload_succeeds() {
         let raw = r#"```json
         {
-          "bull_claims": [{"summary": "반도체 수요 확대", "confidence": 0.82, "doc_id": "DOC-101", "passage_idx": 1}],
+          "bull_claims": [{"summary": "AI deal momentum expanding", "confidence": 0.82, "doc_id": "NSE-101", "passage_idx": 1}],
           "bear_claims": [],
-          "macro_claims": [{"summary": "물가 둔화", "confidence": 0.74, "doc_id": "DOC-102", "passage_idx": 1}],
-          "beginner_summary": "성장 근거가 우세합니다."
+          "macro_claims": [{"summary": "CPI inflation steady", "confidence": 0.74, "doc_id": "NSE-102", "passage_idx": 1}],
+          "beginner_summary": "Verified growth signals currently outweigh near-term risks."
         }
         ```"#;
 
         let parsed: AiDebateJson = parse_json_payload(raw).expect("valid json");
         assert_eq!(parsed.bull_claims.len(), 1);
-        assert_eq!(parsed.bull_claims[0].doc_id.as_deref(), Some("DOC-101"));
+        assert_eq!(parsed.bull_claims[0].doc_id.as_deref(), Some("NSE-101"));
         assert_eq!(parsed.macro_claims.len(), 1);
-        assert_eq!(parsed.beginner_summary, "성장 근거가 우세합니다.");
+        assert_eq!(
+            parsed.beginner_summary,
+            "Verified growth signals currently outweigh near-term risks."
+        );
     }
 
     #[test]
@@ -737,14 +747,14 @@ mod tests {
                 "content": {
                     "parts": [
                         {"thought": true, "text": "Let me think about TCS.NS first..."},
-                        {"text": "{\"bull_claims\": [], \"bear_claims\": [], \"macro_claims\": [], \"beginner_summary\": \"정상 추출\"}"}
+                        {"text": "{\"bull_claims\": [], \"bear_claims\": [], \"macro_claims\": [], \"beginner_summary\": \"Clean extraction\"}"}
                     ]
                 }
             }]
         });
         let extracted = extract_gemini_text(&resp).expect("extract non-thought part");
         let parsed: AiDebateJson = parse_json_payload(&extracted).expect("valid json");
-        assert_eq!(parsed.beginner_summary, "정상 추출");
+        assert_eq!(parsed.beginner_summary, "Clean extraction");
 
         assert_eq!(
             normalize_openai_url("https://api.openai.com/v1"),
@@ -783,7 +793,10 @@ mod tests {
             ]
         });
         let oa_models = parse_openai_models_json(&openai_sample);
-        assert_eq!(oa_models, vec!["gpt-4.1".to_string(), "gpt-4o-mini".to_string()]);
+        assert_eq!(
+            oa_models,
+            vec!["gpt-4.1".to_string(), "gpt-4o-mini".to_string()]
+        );
 
         let gemini_sample = json!({
             "models": [

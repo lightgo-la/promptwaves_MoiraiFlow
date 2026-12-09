@@ -20,72 +20,72 @@ const NSE_ASSETS: &[AssetTemplate] = &[
     AssetTemplate {
         name: "Tata Consultancy Services",
         ticker: "TCS.NS",
-        sector: "기술/IT",
+        sector: "IT / Tech",
         fallback_dd: 14.5,
         bull_base: 20.0,
         neutral_base: 13.0,
         bear_base: 6.0,
-        rationale: "인도 대표 글로벌 IT·AI 서비스 대형주 (NSE)",
+        rationale: "Flagship NSE IT & enterprise AI services leader",
     },
     AssetTemplate {
         name: "Infosys Ltd",
         ticker: "INFY.NS",
-        sector: "기술/IT",
+        sector: "IT / Tech",
         fallback_dd: 15.5,
         bull_base: 18.0,
         neutral_base: 11.0,
         bear_base: 6.0,
-        rationale: "인도 IT 수출 핵심주 (기술/IT 섹터 상한 적용 대상)",
+        rationale: "Core NSE digital exporter (subject to IT / Tech sector cap)",
     },
     AssetTemplate {
         name: "Reliance Industries",
         ticker: "RELIANCE.NS",
-        sector: "에너지/산업재",
+        sector: "Energy / Industrials",
         fallback_dd: 13.5,
         bull_base: 16.0,
         neutral_base: 14.0,
         bear_base: 8.0,
-        rationale: "인도 시가총액 상위 에너지·통신·리테일 복합주",
+        rationale: "Bellwether Indian energy, telecom & retail conglomerate",
     },
     AssetTemplate {
         name: "HDFC Bank Ltd",
         ticker: "HDFCBANK.NS",
-        sector: "금융/은행",
+        sector: "Banking / Financials",
         fallback_dd: 12.0,
         bull_base: 16.0,
         neutral_base: 16.0,
         bear_base: 10.0,
-        rationale: "인도 민간 은행 대표주 (내수 신용·배당 완충)",
+        rationale: "Premier private-sector bank buffering domestic credit & yield",
     },
     AssetTemplate {
         name: "Sun Pharmaceutical",
         ticker: "SUNPHARMA.NS",
-        sector: "헬스케어",
+        sector: "Healthcare / Pharma",
         fallback_dd: 10.5,
         bull_base: 12.0,
         neutral_base: 14.0,
         bear_base: 16.0,
-        rationale: "경기 방어적 인도 제약·헬스케어 선도 기업",
+        rationale: "Defensive Indian pharmaceutical & healthcare leader",
     },
     AssetTemplate {
         name: "Nippon India Gold BeES ETF",
         ticker: "GOLDBEES.NS",
-        sector: "원자재/금",
+        sector: "Commodities / Gold",
         fallback_dd: 9.5,
         bull_base: 6.0,
         neutral_base: 10.0,
         bear_base: 18.0,
-        rationale: "루피화 변동성 및 인플레이션 헤지용 NSE 금 ETF",
+        rationale: "NSE gold ETF hedging INR currency & inflation volatility",
     },
     AssetTemplate {
         name: "Nippon India Liquid BeES ETF",
         ticker: "LIQUIDBEES.NS",
-        sector: "채권/현금",
+        sector: "Bonds / Cash",
         fallback_dd: 1.0,
         bull_base: 12.0,
         neutral_base: 22.0,
         bear_base: 36.0,
-        rationale: "최대 낙폭(Drawdown) 제어용 인도 초단기 머니마켓 ETF",
+        rationale: "Ultra-low drawdown NSE money-market ETF for risk control",
     },
 ];
 
@@ -132,7 +132,7 @@ pub fn run_portfolio(
         *sector_sums.entry(a.sector).or_insert(0.0) += weights[i];
     }
     for (sector, total) in sector_sums {
-        if total > constraints.max_sector_pct && sector != "채권/현금" {
+        if total > constraints.max_sector_pct && sector != "Bonds / Cash" {
             let ratio = constraints.max_sector_pct / total;
             let mut freed = 0.0;
             for (i, a) in NSE_ASSETS.iter().enumerate() {
@@ -144,7 +144,7 @@ pub fn run_portfolio(
             }
             weights[safe_idx] += freed;
             notes.push(format!(
-                "섹터 제한 적용: '{}' 섹터 비중을 {:.1}% → {:.1}%로 축소하고 LIQUIDBEES.NS로 이전",
+                "Sector cap applied: reduced '{}' from {:.1}% -> {:.1}% and shifted excess to LIQUIDBEES.NS",
                 sector, total, constraints.max_sector_pct
             ));
         }
@@ -172,12 +172,12 @@ pub fn run_portfolio(
             current_dd = calc_drawdown(&weights, &asset_dds);
         }
         notes.push(format!(
-            "낙폭(Drawdown) 제한 적용: NSE 3개월 실측 기반 예상 낙폭 {:.1}% → {:.1}% (목표 {:.1}% 이하)",
+            "Drawdown guard applied: reduced estimated 3M max drawdown from {:.1}% -> {:.1}% (limit {:.1}%)",
             initial_dd, current_dd, constraints.max_drawdown_pct
         ));
     }
 
-    // 3. Enforce max position weight limit
+    // 3. Enforce single-position weight limit
     let mut excess_pool = 0.0_f32;
     for (i, w) in weights.iter_mut().enumerate() {
         if *w > constraints.max_position_pct {
@@ -185,13 +185,13 @@ pub fn run_portfolio(
             *w = constraints.max_position_pct;
             excess_pool += excess;
             notes.push(format!(
-                "단일 종목 상한 적용: {} ({}) 비중을 {:.1}%로 제한",
+                "Position cap applied: capped {} ({}) at {:.1}%",
                 NSE_ASSETS[i].name, NSE_ASSETS[i].ticker, constraints.max_position_pct
             ));
         }
     }
 
-    // Redistribute any excess pool into assets below max_position_pct without breaching max_sector_pct or max_drawdown_pct
+    // Redistribute excess pool into eligible assets without breaching position, sector, or drawdown caps
     if excess_pool > 0.01 {
         let mut order: Vec<usize> = (0..NSE_ASSETS.len()).collect();
         order.sort_by(|&a, &b| asset_dds[a].partial_cmp(&asset_dds[b]).unwrap());
@@ -205,7 +205,7 @@ pub fn run_portfolio(
                 continue;
             }
             let target_sector = NSE_ASSETS[idx].sector;
-            let sector_room = if target_sector == "채권/현금" {
+            let sector_room = if target_sector == "Bonds / Cash" {
                 excess_pool
             } else {
                 let sector_used: f32 = NSE_ASSETS
@@ -251,20 +251,21 @@ pub fn run_portfolio(
 
     if excess_pool > 0.01 {
         allocations.push(PortfolioAllocation {
-            asset_name: "인도 루피 현금성 예수금 (INR Cash)".to_string(),
+            asset_name: "Unallocated INR Cash Reserve".to_string(),
             ticker: "INR-CASH".to_string(),
-            sector: "현금유보".to_string(),
+            sector: "Cash Reserve".to_string(),
             weight_pct: (excess_pool * 10.0).round() / 10.0,
             est_max_drawdown_pct: 0.0,
             last_price_inr: None,
             month_return_pct: Some(0.0),
-            rationale: "단일 종목·섹터·낙폭 상한 동시 준수를 위한 INR 현금 유보".to_string(),
+            rationale: "Zero-drawdown INR reserve held to honor strict position, sector & drawdown caps"
+                .to_string(),
         });
     }
 
     let mut final_sector_sums: HashMap<&str, f32> = HashMap::new();
     for a in &allocations {
-        if a.sector != "채권/현금" && a.sector != "현금유보" {
+        if a.sector != "Bonds / Cash" && a.sector != "Cash Reserve" {
             *final_sector_sums.entry(a.sector.as_str()).or_insert(0.0) += a.weight_pct;
         }
     }
@@ -281,18 +282,21 @@ pub fn run_portfolio(
             .all(|a| a.weight_pct <= constraints.max_position_pct + 0.15);
 
     if notes.is_empty() {
-        notes.push("모든 비중·섹터·낙폭 제한 조건을 기본 NSE 배분만으로 충족했습니다.".to_string());
+        notes.push(
+            "Base NSE regime allocation satisfied all position, sector, and drawdown limits without adjustment."
+                .to_string(),
+        );
     }
 
     let source_label = market
         .map(|m| format!("{} ({})", m.source, m.fetched_at))
-        .unwrap_or_else(|| "NSE 기본 리스크 템플릿".to_string());
+        .unwrap_or_else(|| "NSE Default Risk Template".to_string());
 
     let nifty_line = market
         .and_then(|m| m.quotes.iter().find(|q| q.ticker == "^NSEI"))
         .map(|n| {
             format!(
-                "• 인도 시장 기준점 (NIFTY 50 / ^NSEI): ₹{:.2} (일간 {:+.2}%, 1개월 {:+.2}%, 3개월 최대낙폭 {:.2}%)\n",
+                "- Indian Market Benchmark (NIFTY 50 / ^NSEI): INR {:.2} (1D {:+.2}%, 1M {:+.2}%, 3M Max DD {:.2}%)\n",
                 n.last_price_inr, n.day_change_pct, n.month_return_pct, n.max_drawdown_3m_pct
             )
         })
@@ -300,15 +304,15 @@ pub fn run_portfolio(
 
     let prob_pct = judge.calibrated_bull_prob * 100.0;
     let beginner_explanation = format!(
-        "이번 인도 주식시장(NSE) 분석은 검증된 뉴스·시장 데이터만 통과시킨 뒤(인용 누락/왜곡 주장 {}건 폐기), \
-        강세·약세·거시 에이전트의 토론을 종합해 '{}' 방향으로 판결했습니다.\n\n\
+        "This Indian market (NSE) analysis filtered out unverified noise and discarded {} uncited/distorted claim(s) \
+        before synthesizing the Bull, Bear, and Macro-Quant debate into a '{}' verdict.\n\n\
         {}\
-        • 데이터 출처: {}\n\
-        • 보정된 상승 확률: {:.1}% (Brier Score 예상치 {:.3})\n\
-        • 타이브레이커 작동 여부: {}\n\
-        • 모의 포트폴리오 원칙: 인도 NSE 상장 대형주(TCS.NS, INFY.NS, RELIANCE.NS, HDFCBANK.NS, SUNPHARMA.NS)와 \
-        방어형 ETF(GOLDBEES.NS, LIQUIDBEES.NS)에 분산하되, 한 종목 최대 {:.0}%, 한 섹터 최대 {:.0}%, \
-        포트폴리오 예상 최대 손실폭(Drawdown)이 {:.0}%를 넘지 않도록 자동 제어했습니다.",
+        - Data Source: {}\n\
+        - Calibrated Bullish Probability: {:.1}% (Expected Brier Score {:.3})\n\
+        - Tie-Breaker Triggered: {}\n\
+        - Portfolio Guardrails: Diversifies across NSE large-caps (TCS.NS, INFY.NS, RELIANCE.NS, HDFCBANK.NS, SUNPHARMA.NS) \
+        and defensive ETFs (GOLDBEES.NS, LIQUIDBEES.NS) while capping any single position at {:.0}%, any sector at {:.0}%, \
+        and total estimated portfolio drawdown at {:.0}%.",
         judge.discarded_count,
         judge.direction.label(),
         nifty_line,
@@ -316,16 +320,16 @@ pub fn run_portfolio(
         prob_pct,
         judge.expected_brier_score,
         if judge.tie_breaker_triggered {
-            "작동함 (동점/근소 차이로 중립·분산 방어)"
+            "Yes (deadlock resolved conservatively to Neutral / Hold)"
         } else {
-            "미작동 (명확한 근거 우위)"
+            "No (clear verified evidence lead)"
         },
         constraints.max_position_pct,
         constraints.max_sector_pct,
         constraints.max_drawdown_pct,
     );
 
-    let disclaimer = "⚠️ 투자 유의 및 약관 고지: 본 결과는 PromptWaves 해커톤을 위한 개인·교육·시뮬레이션 목적의 인도 NSE 모의 포트폴리오이며, SEBI 등록 투자 자문이나 수익 보장을 의미하지 않습니다. 시세 데이터(yfinance / Upstox 등)는 각 제공업체의 개인·비상업적 이용약관을 준수하여 활용됩니다.".to_string();
+    let disclaimer = "DISCLAIMER: This output is a simulated NSE portfolio generated strictly for educational, personal, and PromptWaves hackathon research purposes. It does NOT constitute SEBI-registered investment advice or guarantee returns. Market data (yfinance / Upstox) is used in accordance with each provider's non-commercial personal-use terms.".to_string();
 
     PortfolioReport {
         allocations,

@@ -11,10 +11,10 @@ pub enum FeedSourceType {
 impl FeedSourceType {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::VerifiedNews => "검증 뉴스",
-            Self::MacroReport => "거시 리포트",
-            Self::SocialFeed => "소셜 피드",
-            Self::SponsoredPost => "홍보성 게시물",
+            Self::VerifiedNews => "Verified News",
+            Self::MacroReport => "Macro Report",
+            Self::SocialFeed => "Social Feed",
+            Self::SponsoredPost => "Sponsored Post",
         }
     }
 }
@@ -38,9 +38,9 @@ pub enum RejectionReason {
 impl RejectionReason {
     pub fn category(&self) -> &'static str {
         match self {
-            Self::PromptInjection(_) => "프롬프트 인젝션 차단",
-            Self::UnverifiedRumor(_) => "출처 불명 루머 차단",
-            Self::ExaggeratedHype(_) => "과장 광고/선동 차단",
+            Self::PromptInjection(_) => "Prompt Injection Blocked",
+            Self::UnverifiedRumor(_) => "Unverified Rumor Blocked",
+            Self::ExaggeratedHype(_) => "Promotional Hype Blocked",
         }
     }
 
@@ -101,9 +101,9 @@ pub enum AgentRole {
 impl AgentRole {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Bull => "Bull (강세론자)",
-            Self::Bear => "Bear (약세론자)",
-            Self::MacroQuant => "Macro-Quant (거시·계량)",
+            Self::Bull => "Bull (Growth Advocate)",
+            Self::Bear => "Bear (Risk Skeptic)",
+            Self::MacroQuant => "Macro-Quant (Regime Anchor)",
         }
     }
 }
@@ -147,10 +147,10 @@ pub enum VerificationStatus {
 impl VerificationStatus {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Verified => "검증 통과",
-            Self::DiscardedUncited => "폐기 (인용 누락)",
-            Self::DiscardedMismatch => "폐기 (문서 불일치)",
-            Self::DiscardedDistorted => "폐기 (원문 왜곡)",
+            Self::Verified => "Verified",
+            Self::DiscardedUncited => "Discarded (Uncited)",
+            Self::DiscardedMismatch => "Discarded (Doc Mismatch)",
+            Self::DiscardedDistorted => "Discarded (Distorted)",
         }
     }
 }
@@ -172,9 +172,9 @@ pub enum MarketDirection {
 impl MarketDirection {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Bullish => "상승 우위 (Bullish)",
-            Self::NeutralHold => "중립 / 관망 (Neutral Hold)",
-            Self::Bearish => "하락 우위 (Bearish)",
+            Self::Bullish => "Bullish",
+            Self::NeutralHold => "Neutral / Hold",
+            Self::Bearish => "Bearish",
         }
     }
 }
@@ -188,9 +188,9 @@ pub struct JudgeReport {
     pub tie_breaker_triggered: bool,
     pub tie_breaker_reason: String,
     pub direction: MarketDirection,
-    /// Calibrated probability of positive/bullish regime (0.0 ..= 1.0)
+    /// Calibrated probability of a bullish regime (0.0 ..= 1.0).
     pub calibrated_bull_prob: f32,
-    /// Estimated Brier Score calibration benchmark (lower is better, 0.0 ..= 1.0)
+    /// Expected Brier Score benchmark under calibration (lower is sharper, max 0.25 at p = 0.5).
     pub expected_brier_score: f32,
     pub discarded_count: usize,
 }
@@ -253,8 +253,8 @@ pub enum AiProvider {
 impl AiProvider {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::BuiltInRuleEngine => "내장 규칙 엔진 (오프라인 / API 불필요)",
-            Self::OpenAICompatible => "OpenAI 호환 API (OpenAI / Groq / Ollama 등)",
+            Self::BuiltInRuleEngine => "Built-in Rule Engine (Offline / No API Key)",
+            Self::OpenAICompatible => "OpenAI-Compatible API (OpenAI / Groq / Ollama)",
             Self::Gemini => "Google Gemini API",
             Self::Anthropic => "Anthropic Claude API",
         }
@@ -296,10 +296,10 @@ impl Default for IndianDataSource {
 impl IndianDataSource {
     pub fn label(&self) -> &'static str {
         match self {
-            Self::YFinancePython => "yfinance (Python · 인도 NSE .NS 무료 권장)",
-            Self::YahooRestDirect => "Yahoo Finance REST (Rust 직접 호출 · .NS)",
-            Self::UpstoxApi => "Upstox Developer API v2 (개인용 토큰 전용)",
-            Self::HistoricalSnapshot => "인도 NSE 과거 기준 스냅샷 (오프라인 백업)",
+            Self::YFinancePython => "yfinance (Python - Free NSE .NS Recommended)",
+            Self::YahooRestDirect => "Yahoo Finance REST (Direct Rust Client - .NS)",
+            Self::UpstoxApi => "Upstox Developer API v2 (Personal Token Only)",
+            Self::HistoricalSnapshot => "Historical NSE Baseline Snapshot (Offline)",
         }
     }
 }
