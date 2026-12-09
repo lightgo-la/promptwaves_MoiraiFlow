@@ -4,6 +4,7 @@ mod app;
 mod market_data;
 mod models;
 mod scenarios;
+mod theme;
 
 use app::MoiraiFlowApp;
 use eframe::egui;

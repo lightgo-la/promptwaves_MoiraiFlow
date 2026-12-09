@@ -336,6 +336,12 @@ pub struct AiApiConfig {
     pub market_source: IndianDataSource,
     #[serde(default)]
     pub upstox_access_token: String,
+    #[serde(default = "default_theme_index")]
+    pub theme_index: usize,
+}
+
+fn default_theme_index() -> usize {
+    3 // 04. Midnight Quant
 }
 
 impl Default for AiApiConfig {
@@ -350,6 +356,7 @@ impl Default for AiApiConfig {
             timeout_secs: 25,
             market_source: IndianDataSource::YFinancePython,
             upstox_access_token: String::new(),
+            theme_index: default_theme_index(),
         }
     }
 }

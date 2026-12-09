@@ -77,6 +77,8 @@ cargo run
 - **`▶ Run Pipeline` / `▶ Run AI Pipeline`**: Executes the 4-stage pipeline with real-time node halo and wire signal-pulse visualization across the 2D canvas.
 - **`[NSE] Sync Live Quotes`**: Refreshes live/historical `^NSEI` and `.NS` prices and 3-month drawdowns from the active market data provider.
 - **`+ Inject Live NSE Feeds`**: Converts the latest synced NSE metrics into verifiable input documents (`NSE-NIFTY50`, `NSE-EQ-POS`, `NSE-EQ-RISK`) for agent debate.
-- **`⚙ AI & Data Settings`**:
+- **`Themes (20)` / `Black` / `Light` / `◀ ▶`**:
+  - Instant switching across **20 curated studio visual themes** spanning **Pure Black / OLED** (`01. Pure Black OLED`, `02. Obsidian Carbon`, `03. Bloomberg Terminal`), **Designer Dark** (`04. Midnight Quant`, `05. Mumbai Dalal Night`, `06. Tokyo Night`, `07. Nord Frost`, `08. Catppuccin Mocha`, `09. Gruvbox Espresso`, `10. Emerald Matrix`, `11. Cyberpunk Synth`, `12. Blueprint Architect`), and **Studio Light** (`13. Pure Daylight`, `14. Crisp Porcelain`, `15. Financial Times Warm`, `16. Solarized Parchment`, `17. Ivory Ledger`, `18. Frost Glass Light`, `19. Mint Sage Light`, `20. Lavender Mist Light`) with custom dot, line, and crosshair canvas grids, floating HUD controls, and a live 2D node minimap.
+- **`⚙ Settings`**:
   - Switch Indian market data providers (`yfinance`, `Yahoo REST`, `Upstox API`, `Historical Snapshot`).
   - Configure external LLM providers (`OpenAI-Compatible`, `Google Gemini`, `Anthropic Claude`) and click **`Fetch API Models`** to query live available models from the provider's `/models` endpoint and apply them from a searchable dropdown.

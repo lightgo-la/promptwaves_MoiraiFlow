@@ -12,6 +12,7 @@ use crate::models::{
     RawFeedItem, VerificationStatus,
 };
 use crate::scenarios::{built_in_scenarios, ScenarioPreset};
+use crate::theme::{apply_theme, get_theme, CanvasTheme, GridStyle, THEMES, THEME_COUNT};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeKind {
@@ -25,27 +26,39 @@ pub enum NodeKind {
 }
 
 impl NodeKind {
-    fn title(&self) -> &'static str {
+    fn stage_badge(&self) -> &'static str {
         match self {
-            Self::Input => "0. Input Feeds & Limits",
-            Self::Sentinel => "1. Sentinel / Sanitizer",
-            Self::Bull => "2A. Bull (Growth)",
-            Self::Bear => "2B. Bear (Risk)",
-            Self::MacroQuant => "2C. Macro-Quant",
-            Self::Judge => "3. Fact-Checker & Judge",
-            Self::Portfolio => "4. Portfolio & Explainer",
+            Self::Input => "STAGE 0",
+            Self::Sentinel => "STAGE 1",
+            Self::Bull => "STAGE 2A",
+            Self::Bear => "STAGE 2B",
+            Self::MacroQuant => "STAGE 2C",
+            Self::Judge => "STAGE 3",
+            Self::Portfolio => "STAGE 4",
         }
     }
 
-    fn accent(&self) -> egui::Color32 {
+    fn title(&self) -> &'static str {
         match self {
-            Self::Input => egui::Color32::from_rgb(130, 150, 185),
-            Self::Sentinel => egui::Color32::from_rgb(245, 165, 75),
-            Self::Bull => egui::Color32::from_rgb(95, 210, 135),
-            Self::Bear => egui::Color32::from_rgb(240, 105, 105),
-            Self::MacroQuant => egui::Color32::from_rgb(110, 180, 255),
-            Self::Judge => egui::Color32::from_rgb(190, 135, 255),
-            Self::Portfolio => egui::Color32::from_rgb(85, 215, 195),
+            Self::Input => "Input Feeds & Guardrails",
+            Self::Sentinel => "Sentinel / Sanitizer",
+            Self::Bull => "Bull (Growth Advocate)",
+            Self::Bear => "Bear (Risk Skeptic)",
+            Self::MacroQuant => "Macro-Quant Anchor",
+            Self::Judge => "Fact-Checker & Judge",
+            Self::Portfolio => "Portfolio & Explainer",
+        }
+    }
+
+    fn accent(&self, theme: &CanvasTheme) -> egui::Color32 {
+        match self {
+            Self::Input => theme.info,
+            Self::Sentinel => theme.warning,
+            Self::Bull => theme.positive,
+            Self::Bear => theme.negative,
+            Self::MacroQuant => theme.info,
+            Self::Judge => theme.purple,
+            Self::Portfolio => theme.teal,
         }
     }
 
@@ -94,6 +107,9 @@ pub struct MoiraiFlowApp {
     selected_node: NodeKind,
     pan: egui::Vec2,
     zoom: f32,
+    applied_theme_idx: Option<usize>,
+    show_theme_gallery: bool,
+    show_minimap: bool,
 
     // Custom feed form fields
     new_doc_id: String,
@@ -134,7 +150,9 @@ impl MoiraiFlowApp {
             simulate_hallucinations,
             Some(&market_snapshot),
         );
-        let ai_config = ai_client::load_settings();
+        let mut ai_config = ai_client::load_settings();
+        ai_config.theme_index %= THEME_COUNT;
+        apply_theme(&cc.egui_ctx, get_theme(ai_config.theme_index));
         let available_models = ai_client::preset_models_for_provider(ai_config.provider);
 
         let mut app = Self {
@@ -146,11 +164,14 @@ impl MoiraiFlowApp {
             result,
             nodes: default_node_layout(),
             selected_node: NodeKind::Judge,
-            pan: egui::vec2(24.0, 28.0),
-            zoom: 1.0,
+            pan: egui::vec2(28.0, 34.0),
+            zoom: 0.96,
+            applied_theme_idx: Some(ai_config.theme_index),
+            show_theme_gallery: false,
+            show_minimap: true,
             new_doc_id: "NSE-CUSTOM-1".to_string(),
             new_title: String::new(),
-            new_source: "User Input".to_string(),
+            new_source: "Analyst Note".to_string(),
             new_source_type: FeedSourceType::SocialFeed,
             new_content: String::new(),
             ai_config,
@@ -173,6 +194,18 @@ impl MoiraiFlowApp {
         }
 
         app
+    }
+
+    fn theme(&self) -> &'static CanvasTheme {
+        get_theme(self.ai_config.theme_index)
+    }
+
+    fn set_theme(&mut self, ctx: &egui::Context, idx: usize) {
+        let clamped = idx % THEME_COUNT;
+        self.ai_config.theme_index = clamped;
+        self.applied_theme_idx = Some(clamped);
+        apply_theme(ctx, get_theme(clamped));
+        let _ = ai_client::save_settings(&self.ai_config);
     }
 
     fn rerun(&mut self) {
@@ -237,7 +270,6 @@ impl MoiraiFlowApp {
             return;
         }
 
-        // Pre-check API key so missing credentials trigger immediate visual feedback + fallback
         let resolved_key = ai_client::resolve_api_key(&self.ai_config);
         let base_trimmed = self.ai_config.base_url.trim();
         let is_local = base_trimmed.contains("localhost") || base_trimmed.contains("127.0.0.1");
@@ -264,7 +296,10 @@ impl MoiraiFlowApp {
         self.pipeline_rx = Some(rx);
         self.ai_status_msg = Some((
             false,
-            format!("Run #{}: Calling external AI ({})...", self.run_count, config.model),
+            format!(
+                "Run #{}: Calling external AI ({})...",
+                self.run_count, config.model
+            ),
         ));
 
         std::thread::spawn(move || {
@@ -286,7 +321,6 @@ impl MoiraiFlowApp {
         };
         ctx.request_repaint_after(Duration::from_millis(16));
 
-        // Hold at Stage 2 (Debate) while awaiting external LLM HTTP response
         if stage == 2 && self.pipeline_rx.is_some() {
             return;
         }
@@ -352,7 +386,10 @@ impl MoiraiFlowApp {
         self.models_rx = Some(rx);
         self.ai_status_msg = Some((
             false,
-            format!("Querying available models from {}...", config.provider.label()),
+            format!(
+                "Querying available models from {}...",
+                config.provider.label()
+            ),
         ));
 
         std::thread::spawn(move || {
@@ -471,42 +508,42 @@ impl MoiraiFlowApp {
 }
 
 fn default_node_layout() -> Vec<CanvasNode> {
-    let std_size = egui::vec2(215.0, 118.0);
-    let wide_size = egui::vec2(235.0, 128.0);
+    let std_size = egui::vec2(226.0, 134.0);
+    let wide_size = egui::vec2(246.0, 144.0);
     vec![
         CanvasNode {
             kind: NodeKind::Input,
-            pos: egui::pos2(20.0, 210.0),
+            pos: egui::pos2(24.0, 215.0),
             size: std_size,
         },
         CanvasNode {
             kind: NodeKind::Sentinel,
-            pos: egui::pos2(285.0, 205.0),
+            pos: egui::pos2(298.0, 210.0),
             size: wide_size,
         },
         CanvasNode {
             kind: NodeKind::Bull,
-            pos: egui::pos2(580.0, 45.0),
+            pos: egui::pos2(604.0, 38.0),
             size: std_size,
         },
         CanvasNode {
             kind: NodeKind::Bear,
-            pos: egui::pos2(580.0, 210.0),
+            pos: egui::pos2(604.0, 215.0),
             size: std_size,
         },
         CanvasNode {
             kind: NodeKind::MacroQuant,
-            pos: egui::pos2(580.0, 375.0),
+            pos: egui::pos2(604.0, 392.0),
             size: std_size,
         },
         CanvasNode {
             kind: NodeKind::Judge,
-            pos: egui::pos2(860.0, 205.0),
+            pos: egui::pos2(892.0, 210.0),
             size: wide_size,
         },
         CanvasNode {
             kind: NodeKind::Portfolio,
-            pos: egui::pos2(1155.0, 205.0),
+            pos: egui::pos2(1196.0, 210.0),
             size: wide_size,
         },
     ]
@@ -514,205 +551,467 @@ fn default_node_layout() -> Vec<CanvasNode> {
 
 impl eframe::App for MoiraiFlowApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.applied_theme_idx != Some(self.ai_config.theme_index) {
+            apply_theme(ctx, self.theme());
+            self.applied_theme_idx = Some(self.ai_config.theme_index);
+        }
+
         self.poll_async_tasks();
         self.advance_exec_animation(ctx);
 
-        // Top toolbar
-        egui::TopBottomPanel::top("top_header").show(ctx, |ui| {
-            ui.add_space(6.0);
-            ui.horizontal_wrapped(|ui| {
-                ui.heading("MoiraiFlow");
-                ui.label(
-                    egui::RichText::new("Manipulation-Resistant Multi-Agent NSE Canvas")
-                        .weak(),
-                );
-                ui.separator();
+        let theme = *self.theme();
 
-                let current_name = self.presets[self.selected_preset_idx].name;
-                egui::ComboBox::from_label("Scenario")
-                    .selected_text(current_name)
-                    .show_ui(ui, |ui| {
-                        for idx in 0..self.presets.len() {
-                            let name = self.presets[idx].name;
+        // Tier 1 & Tier 2 Studio Command Header
+        egui::TopBottomPanel::top("top_header")
+            .frame(
+                egui::Frame::none()
+                    .fill(theme.header_bg)
+                    .stroke(egui::Stroke::new(1.0_f32, theme.card_border)),
+            )
+            .show(ctx, |ui| {
+                // Row 1: Primary Command Bar
+                egui::Frame::none()
+                    .inner_margin(egui::Margin::symmetric(14.0, 8.0))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            // Brand Badge
+                            egui::Frame::none()
+                                .fill(theme.brand_accent.linear_multiply(if theme.is_light() {
+                                    0.16
+                                } else {
+                                    0.22
+                                }))
+                                .rounding(egui::Rounding::same(6.0))
+                                .stroke(egui::Stroke::new(1.0_f32, theme.brand_accent))
+                                .inner_margin(egui::Margin::symmetric(9.0, 4.0))
+                                .show(ui, |ui| {
+                                    ui.label(
+                                        egui::RichText::new("MOIRAIFLOW")
+                                            .strong()
+                                            .size(13.5)
+                                            .color(if theme.is_light() {
+                                                theme.text_primary
+                                            } else {
+                                                theme.brand_accent
+                                            }),
+                                    );
+                                });
+
+                            ui.separator();
+
+                            let current_name = self.presets[self.selected_preset_idx].name;
+                            egui::ComboBox::from_id_salt("scenario_combo")
+                                .width(250.0)
+                                .selected_text(current_name)
+                                .show_ui(ui, |ui| {
+                                    for idx in 0..self.presets.len() {
+                                        let name = self.presets[idx].name;
+                                        if ui
+                                            .selectable_label(self.selected_preset_idx == idx, name)
+                                            .clicked()
+                                        {
+                                            self.load_preset(idx);
+                                        }
+                                    }
+                                });
+
                             if ui
-                                .selectable_label(self.selected_preset_idx == idx, name)
+                                .checkbox(&mut self.simulate_hallucinations, "Adversarial Test")
+                                .changed()
+                            {
+                                self.rerun();
+                            }
+
+                            let is_busy = self.pipeline_rx.is_some() || self.exec_stage.is_some();
+                            let run_label = if self.pipeline_rx.is_some() {
+                                "[Calling AI...]"
+                            } else if let Some((st, _)) = self.exec_stage {
+                                match st {
+                                    0 => "[1/5 Input...]",
+                                    1 => "[2/5 Sentinel...]",
+                                    2 => "[3/5 Debate...]",
+                                    3 => "[4/5 Judge...]",
+                                    _ => "[5/5 Portfolio...]",
+                                }
+                            } else if self.ai_config.is_external_enabled() {
+                                "▶ Run AI Pipeline"
+                            } else {
+                                "▶ Run Pipeline"
+                            };
+                            let run_btn = egui::Button::new(
+                                egui::RichText::new(run_label)
+                                    .strong()
+                                    .color(theme.cta_text),
+                            )
+                            .fill(theme.cta_fill);
+                            if ui.add_enabled(!is_busy, run_btn).clicked() {
+                                self.execute_pipeline(ctx);
+                            }
+
+                            ui.separator();
+
+                            let syncing_mkt = self.market_rx.is_some();
+                            if ui
+                                .add_enabled(
+                                    !syncing_mkt,
+                                    egui::Button::new(if syncing_mkt {
+                                        "Syncing NSE..."
+                                    } else {
+                                        "Sync NSE Live"
+                                    }),
+                                )
                                 .clicked()
                             {
-                                self.load_preset(idx);
+                                self.start_market_sync(ctx, false);
                             }
-                        }
+                            if ui.button("+ Inject NSE Feeds").clicked() && !syncing_mkt {
+                                self.inject_snapshot_feeds();
+                                self.ai_status_msg = Some((
+                                    false,
+                                    "Injected live NSE market reports (NIFTY 50 & large-caps) into pipeline feeds."
+                                        .to_string(),
+                                ));
+                            }
+
+                            ui.separator();
+
+                            // 20-Theme Switcher + Quick Black/Light Toggles + Gallery
+                            if ui.small_button("◀").on_hover_text("Previous Theme").clicked() {
+                                let prev = (self.ai_config.theme_index + THEME_COUNT - 1) % THEME_COUNT;
+                                self.set_theme(ctx, prev);
+                            }
+                            let mut chosen_theme = None;
+                            egui::ComboBox::from_id_salt("theme_selector_top")
+                                .width(175.0)
+                                .selected_text(theme.name)
+                                .show_ui(ui, |ui| {
+                                    for (i, t) in THEMES.iter().enumerate() {
+                                        let label = format!("[{}] {}", t.category.tag(), t.name);
+                                        if ui
+                                            .selectable_label(self.ai_config.theme_index == i, label)
+                                            .clicked()
+                                        {
+                                            chosen_theme = Some(i);
+                                        }
+                                    }
+                                });
+                            if let Some(i) = chosen_theme {
+                                self.set_theme(ctx, i);
+                            }
+                            if ui.small_button("▶").on_hover_text("Next Theme").clicked() {
+                                let next = (self.ai_config.theme_index + 1) % THEME_COUNT;
+                                self.set_theme(ctx, next);
+                            }
+                            if ui
+                                .small_button("Black")
+                                .on_hover_text("Switch to Pure Black OLED")
+                                .clicked()
+                            {
+                                self.set_theme(ctx, 0);
+                            }
+                            if ui
+                                .small_button("Light")
+                                .on_hover_text("Switch to Pure Daylight")
+                                .clicked()
+                            {
+                                self.set_theme(ctx, 12);
+                            }
+                            if ui.button("Themes (20)").clicked() {
+                                self.show_theme_gallery = !self.show_theme_gallery;
+                            }
+
+                            if ui.button("⚙ Settings").clicked() {
+                                self.show_settings_window = !self.show_settings_window;
+                            }
+                        });
                     });
 
-                if ui
-                    .checkbox(&mut self.simulate_hallucinations, "Hallucination Test")
-                    .changed()
-                {
-                    self.rerun();
-                }
+                // Row 2: Live Indian NSE Market Ticker Tape & KPI Status Strip
+                egui::Frame::none()
+                    .fill(theme.ticker_strip_bg)
+                    .inner_margin(egui::Margin::symmetric(14.0, 5.0))
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            for q in self.market_snapshot.quotes.iter().take(6) {
+                                let short_sym = q.ticker.trim_end_matches(".NS");
+                                let display_sym = if short_sym == "^NSEI" {
+                                    "NIFTY 50"
+                                } else {
+                                    short_sym
+                                };
+                                let chg_c = if q.day_change_pct >= 0.0 {
+                                    theme.positive
+                                } else {
+                                    theme.negative
+                                };
+                                ui.label(
+                                    egui::RichText::new(display_sym)
+                                        .small()
+                                        .strong()
+                                        .color(theme.text_secondary),
+                                );
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "₹{:.1} ({:+.2}%)",
+                                        q.last_price_inr, q.day_change_pct
+                                    ))
+                                    .small()
+                                    .color(chg_c),
+                                );
+                                ui.add_space(4.0);
+                            }
 
-                let is_busy = self.pipeline_rx.is_some() || self.exec_stage.is_some();
-                let run_label = if self.pipeline_rx.is_some() {
-                    "[Calling AI...]"
-                } else if let Some((st, _)) = self.exec_stage {
-                    match st {
-                        0 => "[1/5 Loading Feeds...]",
-                        1 => "[2/5 Sentinel Guard...]",
-                        2 => "[3/5 Agent Debate...]",
-                        3 => "[4/5 Judge Audit...]",
-                        _ => "[5/5 Portfolio Guard...]",
-                    }
-                } else if self.ai_config.is_external_enabled() {
-                    "▶ Run AI Pipeline"
-                } else {
-                    "▶ Run Pipeline"
-                };
-                let run_btn = egui::Button::new(
-                    egui::RichText::new(run_label)
-                        .strong()
-                        .color(egui::Color32::WHITE),
-                )
-                .fill(egui::Color32::from_rgb(36, 132, 82));
-                if ui.add_enabled(!is_busy, run_btn).clicked() {
-                    self.execute_pipeline(ctx);
-                }
-                if self.run_count > 0 {
-                    ui.label(
-                        egui::RichText::new(format!("(Run #{})", self.run_count))
-                            .small()
-                            .color(egui::Color32::from_rgb(120, 220, 165)),
-                    );
-                }
+                            ui.separator();
+                            let j = &self.result.judge;
+                            let dir_c = match j.direction {
+                                MarketDirection::Bullish => theme.positive,
+                                MarketDirection::NeutralHold => theme.warning,
+                                MarketDirection::Bearish => theme.negative,
+                            };
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "Verdict: {} ({:.1}%)",
+                                    j.direction.label(),
+                                    j.calibrated_bull_prob * 100.0
+                                ))
+                                .small()
+                                .strong()
+                                .color(dir_c),
+                            );
+                            ui.separator();
+                            let engine_txt = if self.ai_config.is_external_enabled() {
+                                format!("AI: {}", self.ai_config.model)
+                            } else {
+                                "Engine: Deterministic Rule".to_string()
+                            };
+                            ui.label(
+                                egui::RichText::new(engine_txt)
+                                    .small()
+                                    .color(theme.brand_accent),
+                            );
 
-                ui.separator();
-                let syncing_mkt = self.market_rx.is_some();
-                if ui
-                    .add_enabled(
-                        !syncing_mkt,
-                        egui::Button::new(if syncing_mkt {
-                            "[Syncing NSE...]"
-                        } else {
-                            "[NSE] Sync Live Quotes"
-                        }),
-                    )
-                    .clicked()
-                {
-                    self.start_market_sync(ctx, false);
-                }
-                if ui.button("+ Inject Live NSE Feeds").clicked() && !syncing_mkt {
-                    self.inject_snapshot_feeds();
-                    self.ai_status_msg = Some((
-                        false,
-                        "Injected live Indian NSE reports (NIFTY 50 & blue-chips) into input feeds."
-                            .to_string(),
-                    ));
-                }
-                if let Some(nifty) = self
-                    .market_snapshot
-                    .quotes
-                    .iter()
-                    .find(|q| q.ticker == "^NSEI")
-                {
-                    let c = if nifty.day_change_pct >= 0.0 {
-                        egui::Color32::from_rgb(100, 215, 140)
-                    } else {
-                        egui::Color32::from_rgb(245, 110, 110)
-                    };
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "NIFTY 50: ₹{:.2} ({:+.2}%)",
-                            nifty.last_price_inr, nifty.day_change_pct
-                        ))
-                        .strong()
-                        .color(c),
-                    );
-                }
-
-                ui.separator();
-                if ui.button("⚙ AI & Data Settings").clicked() {
-                    self.show_settings_window = !self.show_settings_window;
-                }
-                let mode_badge = if self.ai_config.is_external_enabled() {
-                    egui::RichText::new(format!("AI: {}", self.ai_config.model))
-                        .color(egui::Color32::from_rgb(100, 215, 165))
-                } else {
-                    egui::RichText::new("Engine: Rule-Based").weak()
-                };
-                ui.label(mode_badge);
-
-                ui.separator();
-                if ui.button("Reset View").clicked() {
-                    self.pan = egui::vec2(24.0, 28.0);
-                    self.zoom = 1.0;
-                }
-                if ui.button("Auto-Align").clicked() {
-                    self.nodes = default_node_layout();
-                }
-                ui.label(egui::RichText::new(format!("Zoom: {:.0}%", self.zoom * 100.0)).weak());
+                            if let Some((is_err, msg)) = &self.ai_status_msg {
+                                ui.separator();
+                                let c = if *is_err { theme.negative } else { theme.info };
+                                ui.label(egui::RichText::new(msg).small().color(c));
+                            }
+                        });
+                    });
             });
-            if let Some((is_err, msg)) = &self.ai_status_msg {
-                let color = if *is_err {
-                    egui::Color32::from_rgb(245, 110, 110)
-                } else {
-                    egui::Color32::from_rgb(120, 200, 255)
-                };
-                ui.label(egui::RichText::new(msg).small().color(color));
-            }
-            ui.add_space(4.0);
-        });
 
         self.render_settings_window(ctx);
+        self.render_theme_gallery_window(ctx);
 
-        // Right Inspector Panel for the currently selected canvas node
+        // Right Studio Inspector Panel
         egui::SidePanel::right("inspector_panel")
             .resizable(true)
-            .default_width(410.0)
-            .min_width(330.0)
+            .default_width(420.0)
+            .min_width(340.0)
+            .frame(
+                egui::Frame::none()
+                    .fill(theme.panel_bg)
+                    .inner_margin(egui::Margin::same(14.0))
+                    .stroke(egui::Stroke::new(1.0_f32, theme.card_border)),
+            )
             .show(ctx, |ui| {
-                ui.add_space(6.0);
+                let node_accent = self.selected_node.accent(&theme);
                 ui.horizontal(|ui| {
-                    ui.colored_label(self.selected_node.accent(), "●");
-                    ui.heading(self.selected_node.title());
+                    egui::Frame::none()
+                        .fill(node_accent.linear_multiply(if theme.is_light() { 0.16 } else { 0.24 }))
+                        .rounding(egui::Rounding::same(5.0))
+                        .stroke(egui::Stroke::new(1.0_f32, node_accent))
+                        .inner_margin(egui::Margin::symmetric(7.0, 2.0))
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new(self.selected_node.stage_badge())
+                                    .small()
+                                    .strong()
+                                    .color(if theme.is_light() {
+                                        theme.text_primary
+                                    } else {
+                                        node_accent
+                                    }),
+                            );
+                        });
+                    ui.heading(
+                        egui::RichText::new(self.selected_node.title())
+                            .size(16.5)
+                            .strong()
+                            .color(theme.text_primary),
+                    );
                 });
+                ui.add_space(2.0);
                 ui.label(
-                    egui::RichText::new("Click any node on the canvas to inspect or edit its details.")
+                    egui::RichText::new("Select any node on the 2D canvas to inspect telemetry and adjust parameters.")
                         .small()
-                        .weak(),
+                        .color(theme.text_muted),
                 );
+                ui.add_space(6.0);
                 ui.separator();
+                ui.add_space(6.0);
 
                 egui::ScrollArea::vertical().show(ui, |ui| match self.selected_node {
-                    NodeKind::Input => self.render_input_inspector(ui),
-                    NodeKind::Sentinel => self.render_sentinel_inspector(ui),
+                    NodeKind::Input => self.render_input_inspector(ui, &theme),
+                    NodeKind::Sentinel => self.render_sentinel_inspector(ui, &theme),
                     NodeKind::Bull => self.render_debate_inspector(
                         ui,
+                        &theme,
                         AgentRole::Bull,
                         &self.result.debate.bull_claims,
                     ),
                     NodeKind::Bear => self.render_debate_inspector(
                         ui,
+                        &theme,
                         AgentRole::Bear,
                         &self.result.debate.bear_claims,
                     ),
                     NodeKind::MacroQuant => self.render_debate_inspector(
                         ui,
+                        &theme,
                         AgentRole::MacroQuant,
                         &self.result.debate.macro_claims,
                     ),
-                    NodeKind::Judge => self.render_judge_inspector(ui),
-                    NodeKind::Portfolio => self.render_portfolio_inspector(ui),
+                    NodeKind::Judge => self.render_judge_inspector(ui, &theme),
+                    NodeKind::Portfolio => self.render_portfolio_inspector(ui, &theme),
                 });
             });
 
         // Central Interactive 2D Node Canvas
         egui::CentralPanel::default()
-            .frame(egui::Frame::none().fill(egui::Color32::from_rgb(18, 21, 28)))
+            .frame(egui::Frame::none().fill(theme.canvas_bg))
             .show(ctx, |ui| {
-                self.render_canvas(ui);
+                self.render_canvas(ui, &theme);
             });
     }
 }
 
 impl MoiraiFlowApp {
+    fn render_theme_gallery_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_theme_gallery;
+        if !open {
+            return;
+        }
+        let active_idx = self.ai_config.theme_index;
+        let mut picked = None;
+
+        egui::Window::new("Design & Background Theme Gallery (20 Presets)")
+            .open(&mut open)
+            .resizable(true)
+            .default_width(680.0)
+            .show(ctx, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label("Quick Filter Jump:");
+                    if ui.button("01. Pure Black OLED").clicked() {
+                        picked = Some(0);
+                    }
+                    if ui.button("03. Bloomberg Terminal").clicked() {
+                        picked = Some(2);
+                    }
+                    if ui.button("04. Midnight Quant").clicked() {
+                        picked = Some(3);
+                    }
+                    if ui.button("12. Blueprint Architect").clicked() {
+                        picked = Some(11);
+                    }
+                    if ui.button("13. Pure Daylight (Light)").clicked() {
+                        picked = Some(12);
+                    }
+                    if ui.button("15. Financial Times Warm").clicked() {
+                        picked = Some(14);
+                    }
+                });
+                ui.separator();
+
+                egui::ScrollArea::vertical().max_height(470.0).show(ui, |ui| {
+                    egui::Grid::new("theme_swatch_grid")
+                        .num_columns(2)
+                        .spacing([12.0, 10.0])
+                        .show(ui, |ui| {
+                            for (idx, t) in THEMES.iter().enumerate() {
+                                let is_active = idx == active_idx;
+                                let border = if is_active {
+                                    egui::Stroke::new(2.2_f32, t.brand_accent)
+                                } else {
+                                    egui::Stroke::new(1.0_f32, t.card_border)
+                                };
+
+                                egui::Frame::none()
+                                    .fill(t.canvas_bg)
+                                    .rounding(egui::Rounding::same(9.0))
+                                    .stroke(border)
+                                    .inner_margin(egui::Margin::same(10.0))
+                                    .show(ui, |ui| {
+                                        ui.set_min_width(305.0);
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(t.name)
+                                                    .strong()
+                                                    .color(t.text_primary),
+                                            );
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    let btn_txt = if is_active {
+                                                        "Active"
+                                                    } else {
+                                                        "Apply"
+                                                    };
+                                                    if ui.small_button(btn_txt).clicked() {
+                                                        picked = Some(idx);
+                                                    }
+                                                    ui.label(
+                                                        egui::RichText::new(t.category.tag())
+                                                            .small()
+                                                            .color(t.brand_accent),
+                                                    );
+                                                },
+                                            );
+                                        });
+                                        ui.add_space(4.0);
+                                        // Color swatch chips preview
+                                        let (swatch_rect, resp) = ui.allocate_exact_size(
+                                            egui::vec2(290.0, 22.0),
+                                            egui::Sense::click(),
+                                        );
+                                        if resp.clicked() {
+                                            picked = Some(idx);
+                                        }
+                                        let p = ui.painter();
+                                        let colors = [
+                                            t.card_bg,
+                                            t.brand_accent,
+                                            t.positive,
+                                            t.warning,
+                                            t.negative,
+                                            t.purple,
+                                        ];
+                                        let w = swatch_rect.width() / colors.len() as f32;
+                                        for (ci, &c) in colors.iter().enumerate() {
+                                            let r = egui::Rect::from_min_size(
+                                                egui::pos2(
+                                                    swatch_rect.min.x + ci as f32 * w,
+                                                    swatch_rect.min.y,
+                                                ),
+                                                egui::vec2(w - 3.0, swatch_rect.height()),
+                                            );
+                                            p.rect_filled(r, 4.0, c);
+                                        }
+                                    });
+
+                                if idx % 2 == 1 {
+                                    ui.end_row();
+                                }
+                            }
+                        });
+                });
+            });
+
+        if let Some(i) = picked {
+            self.set_theme(ctx, i);
+        }
+        self.show_theme_gallery = open;
+    }
+
     fn render_settings_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_settings_window;
         if !open {
@@ -722,7 +1021,7 @@ impl MoiraiFlowApp {
         egui::Window::new("⚙ AI & Indian Market Data Settings")
             .open(&mut open)
             .resizable(true)
-            .default_width(520.0)
+            .default_width(530.0)
             .show(ctx, |ui| {
                 ui.strong("1. Indian Market Data Source (PromptWaves NSE .NS)");
                 egui::ComboBox::from_label("Market Source")
@@ -755,7 +1054,7 @@ impl MoiraiFlowApp {
                             "Upstox ToS Notice: Restricted to personal non-commercial use by the account holder; redistribution is prohibited (env fallback: UPSTOX_ACCESS_TOKEN).",
                         )
                         .small()
-                        .color(egui::Color32::from_rgb(245, 195, 95)),
+                        .color(self.theme().warning),
                     );
                 } else {
                     ui.label(
@@ -958,9 +1257,9 @@ impl MoiraiFlowApp {
                 if let Some((is_err, msg)) = &self.ai_status_msg {
                     ui.add_space(6.0);
                     let color = if *is_err {
-                        egui::Color32::from_rgb(245, 110, 110)
+                        self.theme().negative
                     } else {
-                        egui::Color32::from_rgb(100, 215, 140)
+                        self.theme().positive
                     };
                     ui.label(egui::RichText::new(msg).small().color(color));
                 }
@@ -969,11 +1268,11 @@ impl MoiraiFlowApp {
         self.show_settings_window = open;
     }
 
-    fn render_canvas(&mut self, ui: &mut egui::Ui) {
+    fn render_canvas(&mut self, ui: &mut egui::Ui, theme: &CanvasTheme) {
         let canvas_rect = ui.available_rect_before_wrap();
         let canvas_origin = canvas_rect.min;
 
-        // Background interaction (pan + zoom)
+        // Background pan + cursor-centered zoom
         let bg_resp = ui.interact(
             canvas_rect,
             ui.id().with("canvas_bg"),
@@ -987,7 +1286,7 @@ impl MoiraiFlowApp {
             if scroll.abs() > 0.1 {
                 let old_zoom = self.zoom;
                 let factor = (1.0 + scroll * 0.0015).clamp(0.85, 1.15);
-                let new_zoom = (old_zoom * factor).clamp(0.50, 1.65);
+                let new_zoom = (old_zoom * factor).clamp(0.48, 1.65);
                 if let Some(pointer) = ui.input(|i| i.pointer.hover_pos()) {
                     let rel = pointer - canvas_origin - self.pan;
                     self.pan -= rel * (new_zoom / old_zoom - 1.0);
@@ -998,9 +1297,18 @@ impl MoiraiFlowApp {
 
         let painter = ui.painter_at(canvas_rect);
 
-        draw_dot_grid(&painter, canvas_rect, self.pan, self.zoom);
-        self.draw_pipeline_edges(&painter, canvas_origin);
+        // Ambient glow + architectural grid
+        painter.circle_filled(
+            canvas_rect.center(),
+            canvas_rect.width().min(canvas_rect.height()) * 0.45,
+            theme.canvas_vignette,
+        );
+        draw_canvas_grid(&painter, canvas_rect, self.pan, self.zoom, theme);
 
+        // Bezier pipeline connections
+        self.draw_pipeline_edges(&painter, canvas_origin, theme);
+
+        // Node cards
         let mut dragged_idx: Option<(usize, egui::Vec2)> = None;
         let mut clicked_kind: Option<NodeKind> = None;
 
@@ -1024,7 +1332,7 @@ impl MoiraiFlowApp {
 
             let is_selected = self.selected_node == node.kind;
             let is_hovered = resp.hovered();
-            self.draw_node_card(&painter, node, screen_rect, is_selected, is_hovered);
+            self.draw_node_card(&painter, node, screen_rect, is_selected, is_hovered, theme);
         }
 
         if let Some(kind) = clicked_kind {
@@ -1034,39 +1342,163 @@ impl MoiraiFlowApp {
             self.nodes[idx].pos += delta;
         }
 
-        let hint_pos = egui::pos2(canvas_rect.min.x + 12.0, canvas_rect.max.y - 24.0);
-        painter.text(
-            hint_pos,
-            egui::Align2::LEFT_BOTTOM,
-            "Drag: Pan Canvas / Move Nodes  |  Scroll: Zoom  |  Click Node: Inspect Details on Right",
-            egui::FontId::proportional(12.0),
-            egui::Color32::from_rgb(130, 140, 160),
+        // Floating Bottom-Left HUD Bar (Zoom, Fit, Auto-Align, Theme Pill, Minimap Toggle)
+        self.draw_canvas_hud(ui, &painter, canvas_rect, theme);
+
+        // Floating Bottom-Right Live Minimap
+        if self.show_minimap {
+            self.draw_minimap(&painter, canvas_rect, theme);
+        }
+    }
+
+    fn draw_canvas_hud(
+        &mut self,
+        ui: &mut egui::Ui,
+        painter: &egui::Painter,
+        canvas_rect: egui::Rect,
+        theme: &CanvasTheme,
+    ) {
+        let hud_rect = egui::Rect::from_min_size(
+            egui::pos2(canvas_rect.min.x + 14.0, canvas_rect.max.y - 44.0),
+            egui::vec2(485.0, 32.0),
+        );
+        painter.rect(
+            hud_rect,
+            8.0,
+            theme.hud_bg,
+            egui::Stroke::new(1.0_f32, theme.hud_border),
+        );
+
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(hud_rect.shrink2(egui::vec2(10.0, 4.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        if child.small_button("-").on_hover_text("Zoom Out").clicked() {
+            self.zoom = (self.zoom - 0.1).clamp(0.48, 1.65);
+        }
+        child.label(
+            egui::RichText::new(format!("{:.0}%", self.zoom * 100.0))
+                .small()
+                .strong()
+                .color(theme.text_primary),
+        );
+        if child.small_button("+").on_hover_text("Zoom In").clicked() {
+            self.zoom = (self.zoom + 0.1).clamp(0.48, 1.65);
+        }
+        if child.small_button("Fit View").clicked() {
+            let avail_w = (canvas_rect.width() - 56.0).max(400.0);
+            self.zoom = (avail_w / 1470.0).clamp(0.55, 1.15);
+            self.pan = egui::vec2(24.0, 34.0);
+        }
+        if child.small_button("Align Nodes").clicked() {
+            self.nodes = default_node_layout();
+        }
+        child.separator();
+        if child
+            .small_button(if self.show_minimap {
+                "Hide Map"
+            } else {
+                "Show Map"
+            })
+            .clicked()
+        {
+            self.show_minimap = !self.show_minimap;
+        }
+        child.separator();
+        child.label(
+            egui::RichText::new(format!("Theme: {}", theme.name))
+                .small()
+                .color(theme.text_muted),
         );
     }
 
-    fn draw_pipeline_edges(&self, painter: &egui::Painter, origin: egui::Pos2) {
+    fn draw_minimap(&self, painter: &egui::Painter, canvas_rect: egui::Rect, theme: &CanvasTheme) {
+        let map_size = egui::vec2(182.0, 96.0);
+        let map_rect = egui::Rect::from_min_size(
+            egui::pos2(
+                canvas_rect.max.x - map_size.x - 14.0,
+                canvas_rect.max.y - map_size.y - 14.0,
+            ),
+            map_size,
+        );
+        painter.rect(
+            map_rect,
+            8.0,
+            theme.hud_bg,
+            egui::Stroke::new(1.0_f32, theme.hud_border),
+        );
+
+        let world_bounds = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1480.0, 580.0));
+        let inner = map_rect.shrink(8.0);
+        let sx = inner.width() / world_bounds.width();
+        let sy = inner.height() / world_bounds.height();
+        let scale = sx.min(sy);
+
+        for n in &self.nodes {
+            let mini_min = egui::pos2(
+                inner.min.x + n.pos.x * scale,
+                inner.min.y + n.pos.y * scale + 6.0,
+            );
+            let mini_rect = egui::Rect::from_min_size(mini_min, n.size * scale);
+            let c = n.kind.accent(theme);
+            let fill = if self.selected_node == n.kind {
+                c
+            } else {
+                c.linear_multiply(0.45)
+            };
+            painter.rect_filled(mini_rect, 2.0, fill);
+        }
+
+        // Current viewport indicator box
+        let vp_world_min = (-self.pan) / self.zoom;
+        let vp_world_size = canvas_rect.size() / self.zoom;
+        let vp_rect = egui::Rect::from_min_size(
+            egui::pos2(
+                inner.min.x + vp_world_min.x * scale,
+                inner.min.y + vp_world_min.y * scale + 6.0,
+            ),
+            vp_world_size * scale,
+        )
+        .intersect(map_rect.shrink(3.0));
+
+        if vp_rect.is_positive() {
+            painter.rect_stroke(
+                vp_rect,
+                2.0,
+                egui::Stroke::new(1.0_f32, theme.brand_accent),
+            );
+        }
+    }
+
+    fn draw_pipeline_edges(
+        &self,
+        painter: &egui::Painter,
+        origin: egui::Pos2,
+        theme: &CanvasTheme,
+    ) {
         let s = &self.result.sentinel;
         let j = &self.result.judge;
 
         let sentinel_color = if s.quarantined.is_empty() {
-            egui::Color32::from_rgb(100, 210, 140)
+            theme.positive
         } else {
-            egui::Color32::from_rgb(245, 165, 75)
+            theme.warning
         };
 
         let judge_color = if j.tie_breaker_triggered {
-            egui::Color32::from_rgb(245, 195, 85)
+            theme.warning
         } else if j.discarded_count > 0 {
-            egui::Color32::from_rgb(190, 135, 255)
+            theme.purple
         } else {
-            egui::Color32::from_rgb(100, 215, 140)
+            theme.positive
         };
 
         let edges: [(NodeKind, NodeKind, egui::Color32, String, bool); 8] = [
             (
                 NodeKind::Input,
                 NodeKind::Sentinel,
-                egui::Color32::from_rgb(140, 175, 230),
+                theme.info,
                 format!("{} Raw Docs", s.total_received),
                 false,
             ),
@@ -1094,21 +1526,21 @@ impl MoiraiFlowApp {
             (
                 NodeKind::Bull,
                 NodeKind::Judge,
-                egui::Color32::from_rgb(95, 210, 135),
+                theme.positive,
                 format!("{} Claims", self.result.debate.bull_claims.len()),
                 false,
             ),
             (
                 NodeKind::Bear,
                 NodeKind::Judge,
-                egui::Color32::from_rgb(240, 105, 105),
+                theme.negative,
                 format!("{} Claims", self.result.debate.bear_claims.len()),
                 false,
             ),
             (
                 NodeKind::MacroQuant,
                 NodeKind::Judge,
-                egui::Color32::from_rgb(110, 180, 255),
+                theme.info,
                 format!("{} Claims", self.result.debate.macro_claims.len()),
                 false,
             ),
@@ -1136,7 +1568,7 @@ impl MoiraiFlowApp {
                 }
             });
             draw_bezier_wire(
-                painter, from_p, to_p, color, &label, self.zoom, dashed, pulse,
+                painter, from_p, to_p, color, &label, self.zoom, dashed, pulse, theme,
             );
         }
 
@@ -1151,9 +1583,9 @@ impl MoiraiFlowApp {
             origin,
             egui::pos2(j_top.pos.x + j_top.size.x * 0.5, j_top.pos.y),
         );
-        let lift = 95.0 * self.zoom;
-        let p1 = egui::pos2(p0.x + 80.0 * self.zoom, p0.y - lift);
-        let p2 = egui::pos2(p3.x - 80.0 * self.zoom, p3.y - lift);
+        let lift = 98.0 * self.zoom;
+        let p1 = egui::pos2(p0.x + 85.0 * self.zoom, p0.y - lift);
+        let p2 = egui::pos2(p3.x - 85.0 * self.zoom, p3.y - lift);
         let arc_pulse = self.exec_stage.and_then(|(st, started)| {
             if st == 3 {
                 Some((started.elapsed().as_secs_f32() / 0.28).fract())
@@ -1164,11 +1596,12 @@ impl MoiraiFlowApp {
         draw_bezier_points(
             painter,
             [p0, p1, p2, p3],
-            egui::Color32::from_rgba_unmultiplied(190, 145, 255, 180),
+            theme.purple.linear_multiply(0.82),
             "Gate 2: Doc ID & Alignment Cross-Check",
             self.zoom,
             true,
             arc_pulse,
+            theme,
         );
     }
 
@@ -1179,48 +1612,54 @@ impl MoiraiFlowApp {
         rect: egui::Rect,
         selected: bool,
         hovered: bool,
+        theme: &CanvasTheme,
     ) {
         let is_executing = self
             .exec_stage
             .map(|(st, _)| st == node.kind.stage_index())
             .unwrap_or(false);
 
-        let rounding = 10.0 * self.zoom;
+        let accent = node.kind.accent(theme);
+        let rounding = 11.0 * self.zoom;
+
+        // Multi-layer soft elevation shadow
+        let shadow_offset = egui::vec2(0.0, 5.0 * self.zoom);
+        painter.rect_filled(
+            rect.translate(shadow_offset).expand(2.0 * self.zoom),
+            rounding + 2.0 * self.zoom,
+            theme.card_shadow,
+        );
+
         if is_executing {
             painter.rect_stroke(
                 rect.expand(4.5 * self.zoom),
                 rounding + 3.0 * self.zoom,
-                egui::Stroke::new(
-                    2.5_f32,
-                    egui::Color32::from_rgba_unmultiplied(90, 245, 185, 215),
-                ),
+                egui::Stroke::new(2.5_f32, theme.brand_accent),
             );
         }
 
-        let bg = if is_executing {
-            egui::Color32::from_rgb(38, 52, 58)
-        } else if selected {
-            egui::Color32::from_rgb(36, 42, 56)
+        let bg = if is_executing || selected {
+            theme.card_bg_selected
         } else if hovered {
-            egui::Color32::from_rgb(31, 36, 48)
+            theme.card_bg_hover
         } else {
-            egui::Color32::from_rgb(26, 30, 40)
+            theme.card_bg
         };
         let border_color = if is_executing {
-            egui::Color32::from_rgb(95, 245, 185)
+            theme.brand_accent
         } else if selected {
-            node.kind.accent()
+            accent
         } else if hovered {
-            node.kind.accent().linear_multiply(0.75)
+            accent.linear_multiply(0.75)
         } else {
-            egui::Color32::from_rgb(58, 65, 82)
+            theme.card_border
         };
         let border_width = if is_executing {
-            2.8_f32
+            2.6_f32
         } else if selected {
-            2.4_f32
+            2.1_f32
         } else {
-            1.3_f32
+            1.15_f32
         };
 
         painter.rect(
@@ -1230,7 +1669,8 @@ impl MoiraiFlowApp {
             egui::Stroke::new(border_width, border_color),
         );
 
-        let header_h = 28.0 * self.zoom;
+        // Header bar with Stage Badge + Title
+        let header_h = 31.0 * self.zoom;
         let header_rect = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), header_h));
         painter.rect_filled(
             header_rect,
@@ -1240,47 +1680,142 @@ impl MoiraiFlowApp {
                 sw: 0.0,
                 se: 0.0,
             },
-            node.kind.accent().linear_multiply(0.24),
+            accent.linear_multiply(if theme.is_light() { 0.14 } else { 0.22 }),
         );
-        painter.text(
-            egui::pos2(header_rect.min.x + 10.0 * self.zoom, header_rect.center().y),
-            egui::Align2::LEFT_CENTER,
-            node.kind.title(),
-            egui::FontId::proportional((13.0 * self.zoom).max(9.0)),
-            egui::Color32::from_rgb(238, 242, 250),
+        painter.line_segment(
+            [
+                egui::pos2(header_rect.min.x, header_rect.max.y),
+                egui::pos2(header_rect.max.x, header_rect.max.y),
+            ],
+            egui::Stroke::new(1.0_f32, border_color.linear_multiply(0.55)),
         );
 
-        let port_r = 4.5 * self.zoom;
+        painter.circle_filled(
+            egui::pos2(header_rect.min.x + 11.0 * self.zoom, header_rect.center().y),
+            3.6 * self.zoom,
+            accent,
+        );
+        painter.text(
+            egui::pos2(header_rect.min.x + 20.0 * self.zoom, header_rect.center().y),
+            egui::Align2::LEFT_CENTER,
+            node.kind.title(),
+            egui::FontId::proportional((12.5 * self.zoom).max(8.5)),
+            theme.text_primary,
+        );
+
+        // Double-ring connector ports
+        let port_r = 5.2 * self.zoom;
         if node.kind != NodeKind::Input {
             let in_p = egui::pos2(rect.min.x, rect.center().y);
-            painter.circle_filled(in_p, port_r, node.kind.accent());
+            painter.circle_filled(in_p, port_r, bg);
+            painter.circle_stroke(in_p, port_r, egui::Stroke::new(1.8_f32, accent));
+            painter.circle_filled(in_p, port_r * 0.45, accent);
         }
         if node.kind != NodeKind::Portfolio {
             let out_p = egui::pos2(rect.max.x, rect.center().y);
-            painter.circle_filled(out_p, port_r, node.kind.accent());
+            painter.circle_filled(out_p, port_r, bg);
+            painter.circle_stroke(out_p, port_r, egui::Stroke::new(1.8_f32, accent));
+            painter.circle_filled(out_p, port_r * 0.45, accent);
         }
 
-        let lines = self.node_summary_lines(node.kind);
-        let mut y = header_rect.max.y + 10.0 * self.zoom;
-        let line_step = 18.0 * self.zoom;
+        // Body summary lines
+        let lines = self.node_summary_lines(node.kind, theme);
+        let mut y = header_rect.max.y + 9.0 * self.zoom;
+        let line_step = 17.5 * self.zoom;
         for (text, color) in lines {
             painter.text(
-                egui::pos2(rect.min.x + 10.0 * self.zoom, y),
+                egui::pos2(rect.min.x + 12.0 * self.zoom, y),
                 egui::Align2::LEFT_TOP,
                 text,
-                egui::FontId::proportional((11.5 * self.zoom).max(8.0)),
+                egui::FontId::proportional((11.2 * self.zoom).max(8.0)),
                 color,
             );
             y += line_step;
         }
+
+        // Embedded mini visual metric bar at the bottom of the card
+        let bar_rect = egui::Rect::from_min_size(
+            egui::pos2(rect.min.x + 12.0 * self.zoom, rect.max.y - 14.0 * self.zoom),
+            egui::vec2(rect.width() - 24.0 * self.zoom, 5.5 * self.zoom),
+        );
+        self.draw_node_mini_bar(painter, node.kind, bar_rect, theme);
     }
 
-    fn node_summary_lines(&self, kind: NodeKind) -> Vec<(String, egui::Color32)> {
-        let normal = egui::Color32::from_rgb(205, 212, 226);
-        let muted = egui::Color32::from_rgb(145, 155, 175);
-        let green = egui::Color32::from_rgb(100, 215, 140);
-        let red = egui::Color32::from_rgb(245, 110, 110);
-        let amber = egui::Color32::from_rgb(245, 195, 85);
+    fn draw_node_mini_bar(
+        &self,
+        painter: &egui::Painter,
+        kind: NodeKind,
+        bar_rect: egui::Rect,
+        theme: &CanvasTheme,
+    ) {
+        let track_c = theme.card_border.linear_multiply(0.55);
+        let r = 2.5 * self.zoom;
+        painter.rect_filled(bar_rect, r, track_c);
+
+        let (ratio, fill_c) = match kind {
+            NodeKind::Input => (
+                (self.constraints.max_drawdown_pct / 25.0).clamp(0.08, 1.0),
+                theme.info,
+            ),
+            NodeKind::Sentinel => {
+                let s = &self.result.sentinel;
+                let tot = (s.passed_passages.len() + s.quarantined.len()).max(1) as f32;
+                (
+                    (s.passed_passages.len() as f32 / tot).clamp(0.05, 1.0),
+                    theme.positive,
+                )
+            }
+            NodeKind::Bull => {
+                let cnt = self.result.debate.bull_claims.len();
+                (((cnt as f32) / 4.0).clamp(0.12, 1.0), theme.positive)
+            }
+            NodeKind::Bear => {
+                let cnt = self.result.debate.bear_claims.len();
+                (((cnt as f32) / 4.0).clamp(0.12, 1.0), theme.negative)
+            }
+            NodeKind::MacroQuant => {
+                let cnt = self.result.debate.macro_claims.len();
+                (((cnt as f32) / 3.0).clamp(0.15, 1.0), theme.info)
+            }
+            NodeKind::Judge => {
+                let p = self.result.judge.calibrated_bull_prob.clamp(0.05, 0.95);
+                let c = match self.result.judge.direction {
+                    MarketDirection::Bullish => theme.positive,
+                    MarketDirection::NeutralHold => theme.warning,
+                    MarketDirection::Bearish => theme.negative,
+                };
+                (p, c)
+            }
+            NodeKind::Portfolio => {
+                let util = (self.result.portfolio.portfolio_est_drawdown_pct
+                    / self.constraints.max_drawdown_pct.max(1.0))
+                .clamp(0.08, 1.0);
+                let c = if self.result.portfolio.constraints_satisfied {
+                    theme.teal
+                } else {
+                    theme.warning
+                };
+                (util, c)
+            }
+        };
+
+        let fill_rect = egui::Rect::from_min_size(
+            bar_rect.min,
+            egui::vec2(bar_rect.width() * ratio, bar_rect.height()),
+        );
+        painter.rect_filled(fill_rect, r, fill_c);
+    }
+
+    fn node_summary_lines(
+        &self,
+        kind: NodeKind,
+        theme: &CanvasTheme,
+    ) -> Vec<(String, egui::Color32)> {
+        let normal = theme.text_secondary;
+        let muted = theme.text_muted;
+        let green = theme.positive;
+        let red = theme.negative;
+        let amber = theme.warning;
 
         match kind {
             NodeKind::Input => vec![
@@ -1305,10 +1840,10 @@ impl MoiraiFlowApp {
                         green,
                     ),
                     (
-                        format!("Quarantined: {} items", s.quarantined.len()),
+                        format!("Quarantined: {} threats", s.quarantined.len()),
                         if s.quarantined.is_empty() { muted } else { red },
                     ),
-                    ("Blocks injections, rumors & hype".to_string(), muted),
+                    ("Injection, rumor & hype filter".to_string(), muted),
                 ]
             }
             NodeKind::Bull => {
@@ -1392,55 +1927,71 @@ impl MoiraiFlowApp {
         }
     }
 
-    // ---------------- Inspector Views ----------------
+    // ---------------- Studio Inspector Views ----------------
 
-    fn render_input_inspector(&mut self, ui: &mut egui::Ui) {
-        ui.label(
-            egui::RichText::new(self.presets[self.selected_preset_idx].description)
-                .italics()
-                .weak(),
-        );
-        ui.add_space(6.0);
+    fn render_input_inspector(&mut self, ui: &mut egui::Ui, theme: &CanvasTheme) {
+        styled_card(ui, theme, |ui| {
+            ui.label(
+                egui::RichText::new(self.presets[self.selected_preset_idx].description)
+                    .small()
+                    .color(theme.text_secondary),
+            );
+        });
+        ui.add_space(8.0);
 
         ui.strong("Live & Historical Indian NSE Market Data (.NS)");
-        ui.group(|ui| {
+        ui.add_space(3.0);
+        styled_card(ui, theme, |ui| {
             ui.label(
                 egui::RichText::new(format!(
-                    "Source: {} ({})",
+                    "Provider: {} ({})",
                     self.market_snapshot.source, self.market_snapshot.fetched_at
                 ))
                 .small()
-                .weak(),
+                .color(theme.text_muted),
             );
-            for q in &self.market_snapshot.quotes {
-                ui.horizontal_wrapped(|ui| {
-                    ui.strong(&q.ticker);
-                    ui.label(format!("₹{:.2}", q.last_price_inr));
-                    let chg_color = if q.day_change_pct >= 0.0 {
-                        egui::Color32::from_rgb(100, 215, 140)
-                    } else {
-                        egui::Color32::from_rgb(245, 110, 110)
-                    };
-                    ui.label(
-                        egui::RichText::new(format!("1D {:+.2}%", q.day_change_pct))
+            ui.add_space(4.0);
+            egui::Grid::new("nse_quote_table")
+                .striped(true)
+                .num_columns(4)
+                .spacing([10.0, 4.0])
+                .show(ui, |ui| {
+                    ui.label(egui::RichText::new("Ticker").small().strong());
+                    ui.label(egui::RichText::new("Price (INR)").small().strong());
+                    ui.label(egui::RichText::new("1D / 1M").small().strong());
+                    ui.label(egui::RichText::new("3M DD").small().strong());
+                    ui.end_row();
+
+                    for q in &self.market_snapshot.quotes {
+                        ui.strong(&q.ticker);
+                        ui.label(format!("₹{:.2}", q.last_price_inr));
+                        let chg_color = if q.day_change_pct >= 0.0 {
+                            theme.positive
+                        } else {
+                            theme.negative
+                        };
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{:+.2}% / {:+.1}%",
+                                q.day_change_pct, q.month_return_pct
+                            ))
                             .small()
                             .color(chg_color),
-                    );
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "| 1M {:+.1}% | 3M DD {:.1}%",
-                            q.month_return_pct, q.max_drawdown_3m_pct
-                        ))
-                        .small()
-                        .weak(),
-                    );
+                        );
+                        ui.label(
+                            egui::RichText::new(format!("{:.1}%", q.max_drawdown_3m_pct))
+                                .small()
+                                .color(theme.text_muted),
+                        );
+                        ui.end_row();
+                    }
                 });
-            }
         });
-        ui.add_space(6.0);
+        ui.add_space(8.0);
 
         ui.strong("Portfolio Risk Guardrails");
-        ui.group(|ui| {
+        ui.add_space(3.0);
+        styled_card(ui, theme, |ui| {
             let mut changed = false;
             changed |= ui
                 .add(
@@ -1466,10 +2017,14 @@ impl MoiraiFlowApp {
         });
 
         ui.add_space(8.0);
-        ui.strong(format!("Input News & Social Feeds ({} items)", self.feeds.len()));
+        ui.strong(format!(
+            "Input News & Social Feeds ({} items)",
+            self.feeds.len()
+        ));
+        ui.add_space(3.0);
         let mut remove_idx = None;
         for (i, item) in self.feeds.iter().enumerate() {
-            ui.group(|ui| {
+            styled_card(ui, theme, |ui| {
                 ui.horizontal(|ui| {
                     ui.strong(format!("[{}] {}", item.doc_id, item.title));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -1481,19 +2036,23 @@ impl MoiraiFlowApp {
                 ui.label(
                     egui::RichText::new(format!("{} | {}", item.source, item.source_type.label()))
                         .small()
-                        .weak(),
+                        .color(theme.brand_accent),
                 );
-                ui.label(&item.content);
+                ui.label(
+                    egui::RichText::new(&item.content)
+                        .small()
+                        .color(theme.text_secondary),
+                );
             });
-            ui.add_space(3.0);
+            ui.add_space(4.0);
         }
         if let Some(idx) = remove_idx {
             self.feeds.remove(idx);
             self.rerun();
         }
 
-        ui.add_space(8.0);
-        ui.group(|ui| {
+        ui.add_space(6.0);
+        styled_card(ui, theme, |ui| {
             ui.strong("+ Add Custom Feed Item");
             ui.horizontal(|ui| {
                 ui.label("Doc ID:");
@@ -1546,25 +2105,47 @@ impl MoiraiFlowApp {
         });
     }
 
-    fn render_sentinel_inspector(&self, ui: &mut egui::Ui) {
+    fn render_sentinel_inspector(&self, ui: &mut egui::Ui, theme: &CanvasTheme) {
         let s = &self.result.sentinel;
+        ui.columns(2, |cols| {
+            kpi_tile(
+                &mut cols[0],
+                theme,
+                "PASSED PASSAGES",
+                &format!("{}", s.passed_passages.len()),
+                theme.positive,
+            );
+            kpi_tile(
+                &mut cols[1],
+                theme,
+                "QUARANTINED THREATS",
+                &format!("{}", s.quarantined.len()),
+                if s.quarantined.is_empty() {
+                    theme.text_muted
+                } else {
+                    theme.negative
+                },
+            );
+        });
+        ui.add_space(8.0);
+
         ui.label(
-            egui::RichText::new(format!(
-                "Quarantined / Blocked Threats ({} items)",
-                s.quarantined.len()
-            ))
-            .strong()
-            .color(egui::Color32::from_rgb(245, 110, 110)),
+            egui::RichText::new(format!("Quarantined Threats ({})", s.quarantined.len()))
+                .strong()
+                .color(theme.negative),
         );
+        ui.add_space(3.0);
         if s.quarantined.is_empty() {
-            ui.label("No items quarantined.");
+            styled_card(ui, theme, |ui| {
+                ui.label("Zero adversarial or unverified items detected.");
+            });
         } else {
             for q in &s.quarantined {
-                ui.group(|ui| {
+                styled_card(ui, theme, |ui| {
                     ui.label(
                         egui::RichText::new(q.reason.category())
                             .strong()
-                            .color(egui::Color32::from_rgb(255, 110, 110)),
+                            .color(theme.negative),
                     );
                     ui.label(
                         egui::RichText::new(format!("[{} | {}] {}", q.doc_id, q.source, q.title))
@@ -1574,111 +2155,136 @@ impl MoiraiFlowApp {
                     ui.label(
                         egui::RichText::new(format!("Excerpt: {}", q.snippet))
                             .small()
-                            .weak(),
+                            .color(theme.text_muted),
                     );
                 });
-                ui.add_space(3.0);
+                ui.add_space(4.0);
             }
         }
 
         ui.add_space(8.0);
         ui.label(
             egui::RichText::new(format!(
-                "Verified & Tagged Passages ({} passages)",
+                "Verified & Tagged Passages ({})",
                 s.passed_passages.len()
             ))
             .strong()
-            .color(egui::Color32::from_rgb(100, 215, 140)),
+            .color(theme.positive),
         );
+        ui.add_space(3.0);
         for p in &s.passed_passages {
-            ui.group(|ui| {
+            styled_card(ui, theme, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
                         egui::RichText::new(p.citation_tag())
                             .strong()
-                            .color(egui::Color32::from_rgb(120, 200, 255)),
+                            .color(theme.info),
                     );
-                    ui.label(egui::RichText::new(&p.source).weak());
-                    let stance = match p.stance_hint {
-                        EvidenceStance::Positive => "Positive",
-                        EvidenceStance::Negative => "Negative",
-                        EvidenceStance::MacroNeutral => "Macro / Neutral",
+                    ui.label(egui::RichText::new(&p.source).small().color(theme.text_muted));
+                    let (stance, sc) = match p.stance_hint {
+                        EvidenceStance::Positive => ("Positive", theme.positive),
+                        EvidenceStance::Negative => ("Negative", theme.negative),
+                        EvidenceStance::MacroNeutral => ("Macro / Neutral", theme.info),
                     };
-                    ui.label(egui::RichText::new(format!("({})", stance)).small());
+                    ui.label(egui::RichText::new(format!("[{}]", stance)).small().color(sc));
                 });
-                ui.label(&p.text);
+                ui.label(egui::RichText::new(&p.text).color(theme.text_secondary));
             });
-            ui.add_space(3.0);
+            ui.add_space(4.0);
         }
     }
 
-    fn render_debate_inspector(&self, ui: &mut egui::Ui, role: AgentRole, claims: &[DebateClaim]) {
-        ui.label(format!("{} Claims ({})", role.label(), claims.len()));
+    fn render_debate_inspector(
+        &self,
+        ui: &mut egui::Ui,
+        theme: &CanvasTheme,
+        role: AgentRole,
+        claims: &[DebateClaim],
+    ) {
+        ui.label(
+            egui::RichText::new(format!("{} — {} Claim(s)", role.label(), claims.len())).strong(),
+        );
         ui.add_space(4.0);
         if claims.is_empty() {
-            ui.label("No claims submitted by this agent.");
+            styled_card(ui, theme, |ui| {
+                ui.label("No claims submitted by this agent.");
+            });
             return;
         }
         for c in claims {
-            ui.group(|ui| {
+            styled_card(ui, theme, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.strong(&c.claim_id);
                     ui.label(
                         egui::RichText::new(format!("Confidence {:.0}%", c.confidence * 100.0))
-                            .small(),
+                            .small()
+                            .color(theme.text_muted),
                     );
                     match &c.citation {
                         Some(cite) => {
                             ui.label(
                                 egui::RichText::new(cite.tag())
                                     .small()
-                                    .color(egui::Color32::from_rgb(120, 200, 255)),
+                                    .strong()
+                                    .color(theme.info),
                             );
                         }
                         None => {
                             ui.label(
                                 egui::RichText::new("[UNCITED!]")
                                     .small()
-                                    .color(egui::Color32::from_rgb(245, 110, 110)),
+                                    .strong()
+                                    .color(theme.negative),
                             );
                         }
                     }
                 });
-                ui.label(&c.summary);
+                ui.add_space(2.0);
+                ui.label(egui::RichText::new(&c.summary).color(theme.text_secondary));
             });
-            ui.add_space(3.0);
+            ui.add_space(4.0);
         }
     }
 
-    fn render_judge_inspector(&self, ui: &mut egui::Ui) {
+    fn render_judge_inspector(&self, ui: &mut egui::Ui, theme: &CanvasTheme) {
         let j = &self.result.judge;
-        ui.group(|ui| {
-            let dir_color = match j.direction {
-                MarketDirection::Bullish => egui::Color32::from_rgb(100, 215, 140),
-                MarketDirection::NeutralHold => egui::Color32::from_rgb(240, 200, 90),
-                MarketDirection::Bearish => egui::Color32::from_rgb(245, 115, 115),
-            };
-            ui.label(
-                egui::RichText::new(format!("Final Verdict: {}", j.direction.label()))
-                    .strong()
-                    .color(dir_color),
+        let dir_color = match j.direction {
+            MarketDirection::Bullish => theme.positive,
+            MarketDirection::NeutralHold => theme.warning,
+            MarketDirection::Bearish => theme.negative,
+        };
+
+        ui.columns(2, |cols| {
+            kpi_tile(
+                &mut cols[0],
+                theme,
+                "FINAL VERDICT",
+                j.direction.label(),
+                dir_color,
             );
+            kpi_tile(
+                &mut cols[1],
+                theme,
+                "CALIBRATED BULL PROB",
+                &format!("{:.1}% (Brier {:.3})", j.calibrated_bull_prob * 100.0, j.expected_brier_score),
+                theme.brand_accent,
+            );
+        });
+        ui.add_space(6.0);
+
+        styled_card(ui, theme, |ui| {
             ui.label(format!(
-                "Calibrated Bull Prob: {:.1}%  |  Expected Brier Score: {:.3}",
-                j.calibrated_bull_prob * 100.0,
-                j.expected_brier_score
-            ));
-            ui.label(format!(
-                "Verified Scores - Bull {:.2} / Bear {:.2} / Macro {:.2}",
+                "Verified Scores — Bull {:.2}  |  Bear {:.2}  |  Macro-Quant {:.2}",
                 j.verified_bull_score, j.verified_bear_score, j.verified_macro_score
             ));
+            ui.add_space(2.0);
             ui.label(
                 egui::RichText::new(format!("Tie-Breaker: {}", j.tie_breaker_reason))
                     .small()
                     .color(if j.tie_breaker_triggered {
-                        egui::Color32::from_rgb(245, 195, 85)
+                        theme.warning
                     } else {
-                        egui::Color32::from_rgb(165, 175, 190)
+                        theme.text_muted
                     }),
             );
         });
@@ -1688,16 +2294,15 @@ impl MoiraiFlowApp {
             "Citation Cross-Verification Audit (Discarded: {})",
             j.discarded_count
         ));
+        ui.add_space(3.0);
         for rec in &j.records {
-            ui.group(|ui| {
+            styled_card(ui, theme, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     let status_color = match rec.status {
-                        VerificationStatus::Verified => egui::Color32::from_rgb(100, 215, 140),
+                        VerificationStatus::Verified => theme.positive,
                         VerificationStatus::DiscardedUncited
                         | VerificationStatus::DiscardedMismatch
-                        | VerificationStatus::DiscardedDistorted => {
-                            egui::Color32::from_rgb(245, 110, 110)
-                        }
+                        | VerificationStatus::DiscardedDistorted => theme.negative,
                     };
                     ui.label(
                         egui::RichText::new(rec.status.label())
@@ -1706,57 +2311,115 @@ impl MoiraiFlowApp {
                     );
                     ui.label(format!("[{}]", rec.claim.claim_id));
                     if let Some(c) = &rec.claim.citation {
-                        ui.label(
-                            egui::RichText::new(c.tag())
-                                .color(egui::Color32::from_rgb(120, 200, 255)),
-                        );
+                        ui.label(egui::RichText::new(c.tag()).strong().color(theme.info));
                     }
                 });
-                ui.label(egui::RichText::new(&rec.note).small().weak());
-                ui.label(&rec.claim.summary);
+                ui.label(
+                    egui::RichText::new(&rec.note)
+                        .small()
+                        .color(theme.text_muted),
+                );
+                ui.label(egui::RichText::new(&rec.claim.summary).color(theme.text_secondary));
             });
-            ui.add_space(3.0);
+            ui.add_space(4.0);
         }
     }
 
-    fn render_portfolio_inspector(&self, ui: &mut egui::Ui) {
+    fn render_portfolio_inspector(&self, ui: &mut egui::Ui, theme: &CanvasTheme) {
         let p = &self.result.portfolio;
-        ui.group(|ui| {
-            ui.label(
-                egui::RichText::new(if p.constraints_satisfied {
-                    "All Risk Guardrails Satisfied"
+
+        ui.columns(2, |cols| {
+            kpi_tile(
+                &mut cols[0],
+                theme,
+                "GUARDRAIL STATUS",
+                if p.constraints_satisfied {
+                    "COMPLIANT"
                 } else {
-                    "Guardrails Adjusted with Cash Reserve"
-                })
-                .strong()
-                .color(if p.constraints_satisfied {
-                    egui::Color32::from_rgb(100, 215, 140)
+                    "CASH BUFFERED"
+                },
+                if p.constraints_satisfied {
+                    theme.positive
                 } else {
-                    egui::Color32::from_rgb(245, 195, 85)
-                }),
+                    theme.warning
+                },
             );
-            ui.label(format!(
-                "Estimated Max Drawdown: {:.1}% (Limit {:.1}%)",
-                p.portfolio_est_drawdown_pct, self.constraints.max_drawdown_pct
-            ));
+            kpi_tile(
+                &mut cols[1],
+                theme,
+                "EST. 3M MAX DRAWDOWN",
+                &format!(
+                    "{:.1}% / {:.1}% Cap",
+                    p.portfolio_est_drawdown_pct, self.constraints.max_drawdown_pct
+                ),
+                theme.teal,
+            );
+        });
+        ui.add_space(6.0);
+
+        // 100% Stacked Allocation Visual Bar
+        styled_card(ui, theme, |ui| {
+            ui.label(
+                egui::RichText::new("Portfolio Composition Breakdown (100%)")
+                    .small()
+                    .strong(),
+            );
+            let (bar_rect, _) = ui.allocate_exact_size(
+                egui::vec2(ui.available_width(), 14.0),
+                egui::Sense::hover(),
+            );
+            let painter = ui.painter();
+            painter.rect_filled(bar_rect, 4.0, theme.card_border);
+            let palette = [
+                theme.info,
+                theme.brand_accent,
+                theme.warning,
+                theme.purple,
+                theme.positive,
+                theme.teal,
+                theme.text_muted,
+            ];
+            let mut x = bar_rect.min.x;
+            for (idx, alloc) in p.allocations.iter().enumerate() {
+                let w = (alloc.weight_pct / 100.0).clamp(0.0, 1.0) * bar_rect.width();
+                if w > 0.5 {
+                    let seg = egui::Rect::from_min_size(
+                        egui::pos2(x, bar_rect.min.y),
+                        egui::vec2((w - 1.0).max(0.5), bar_rect.height()),
+                    );
+                    painter.rect_filled(seg, 2.0, palette[idx % palette.len()]);
+                    x += w;
+                }
+            }
+
+            ui.add_space(4.0);
             for note in &p.constraint_notes {
-                ui.label(egui::RichText::new(format!("• {}", note)).small());
+                ui.label(
+                    egui::RichText::new(format!("• {}", note))
+                        .small()
+                        .color(theme.text_muted),
+                );
             }
         });
 
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         ui.strong("Simulated NSE Portfolio Allocation");
+        ui.add_space(3.0);
         for alloc in &p.allocations {
-            ui.group(|ui| {
+            styled_card(ui, theme, |ui| {
                 ui.horizontal(|ui| {
                     ui.strong(format!("{} ({})", alloc.asset_name, alloc.ticker));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.strong(format!("{:.1}%", alloc.weight_pct));
+                        ui.label(
+                            egui::RichText::new(format!("{:.1}%", alloc.weight_pct))
+                                .strong()
+                                .color(theme.brand_accent),
+                        );
                     });
                 });
                 ui.add(
                     egui::ProgressBar::new((alloc.weight_pct / 100.0).clamp(0.0, 1.0))
-                        .desired_height(7.0),
+                        .desired_height(6.0),
                 );
                 let price_info = match (alloc.last_price_inr, alloc.month_return_pct) {
                     (Some(px), Some(m_ret)) => {
@@ -1770,46 +2433,177 @@ impl MoiraiFlowApp {
                         price_info, alloc.sector, alloc.est_max_drawdown_pct, alloc.rationale
                     ))
                     .small()
-                    .weak(),
+                    .color(theme.text_muted),
                 );
             });
-            ui.add_space(3.0);
+            ui.add_space(4.0);
         }
 
-        ui.add_space(6.0);
+        ui.add_space(8.0);
         ui.strong("Plain-English Explanation for Beginner Investors");
-        ui.group(|ui| {
-            ui.label(&p.beginner_explanation);
+        ui.add_space(3.0);
+        styled_card(ui, theme, |ui| {
+            ui.label(egui::RichText::new(&p.beginner_explanation).color(theme.text_secondary));
         });
 
-        ui.add_space(6.0);
-        ui.group(|ui| {
+        ui.add_space(8.0);
+        egui::Frame::none()
+            .fill(theme.warning.linear_multiply(if theme.is_light() { 0.12 } else { 0.14 }))
+            .rounding(egui::Rounding::same(8.0))
+            .stroke(egui::Stroke::new(1.0_f32, theme.warning))
+            .inner_margin(egui::Margin::same(10.0))
+            .show(ui, |ui| {
+                ui.label(
+                    egui::RichText::new(&p.disclaimer)
+                        .small()
+                        .color(if theme.is_light() {
+                            theme.text_primary
+                        } else {
+                            theme.warning
+                        }),
+                );
+            });
+    }
+}
+
+fn styled_card(ui: &mut egui::Ui, theme: &CanvasTheme, add_contents: impl FnOnce(&mut egui::Ui)) {
+    egui::Frame::none()
+        .fill(theme.card_bg)
+        .rounding(egui::Rounding::same(8.0))
+        .stroke(egui::Stroke::new(1.0_f32, theme.card_border))
+        .inner_margin(egui::Margin::same(10.0))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            add_contents(ui);
+        });
+}
+
+fn kpi_tile(
+    ui: &mut egui::Ui,
+    theme: &CanvasTheme,
+    caption: &str,
+    value: &str,
+    accent: egui::Color32,
+) {
+    egui::Frame::none()
+        .fill(theme.card_bg)
+        .rounding(egui::Rounding::same(8.0))
+        .stroke(egui::Stroke::new(1.0_f32, accent.linear_multiply(0.65)))
+        .inner_margin(egui::Margin::symmetric(10.0, 8.0))
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
             ui.label(
-                egui::RichText::new(&p.disclaimer)
-                    .small()
-                    .color(egui::Color32::from_rgb(245, 195, 95)),
+                egui::RichText::new(caption)
+                    .size(10.0)
+                    .strong()
+                    .color(theme.text_muted),
             );
+            ui.add_space(2.0);
+            ui.label(egui::RichText::new(value).size(13.5).strong().color(accent));
         });
-    }
 }
 
-fn draw_dot_grid(painter: &egui::Painter, rect: egui::Rect, pan: egui::Vec2, zoom: f32) {
+fn draw_canvas_grid(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    pan: egui::Vec2,
+    zoom: f32,
+    theme: &CanvasTheme,
+) {
     let step = (24.0 * zoom).max(12.0);
-    let ox = pan.x.rem_euclid(step);
-    let oy = pan.y.rem_euclid(step);
-    let dot_color = egui::Color32::from_rgb(42, 47, 60);
+    let major_every = 5_i32;
 
-    let mut x = rect.min.x + ox;
-    while x < rect.max.x {
-        let mut y = rect.min.y + oy;
-        while y < rect.max.y {
-            painter.circle_filled(egui::pos2(x, y), 1.2, dot_color);
-            y += step;
+    let start_ix = ((-pan.x) / step).floor() as i32;
+    let start_iy = ((-pan.y) / step).floor() as i32;
+    let cols = (rect.width() / step).ceil() as i32 + 2;
+    let rows = (rect.height() / step).ceil() as i32 + 2;
+
+    match theme.grid_style {
+        GridStyle::Dots => {
+            for dx in 0..cols {
+                let ix = start_ix + dx;
+                let x = rect.min.x + pan.x + (ix as f32) * step;
+                if x < rect.min.x || x > rect.max.x {
+                    continue;
+                }
+                for dy in 0..rows {
+                    let iy = start_iy + dy;
+                    let y = rect.min.y + pan.y + (iy as f32) * step;
+                    if y < rect.min.y || y > rect.max.y {
+                        continue;
+                    }
+                    let is_major = ix.rem_euclid(major_every) == 0 && iy.rem_euclid(major_every) == 0;
+                    let r = if is_major { 1.7 } else { 1.05 };
+                    let c = if is_major {
+                        theme.grid_major
+                    } else {
+                        theme.grid_minor
+                    };
+                    painter.circle_filled(egui::pos2(x, y), r, c);
+                }
+            }
         }
-        x += step;
+        GridStyle::Lines => {
+            for dx in 0..cols {
+                let ix = start_ix + dx;
+                let x = rect.min.x + pan.x + (ix as f32) * step;
+                if x >= rect.min.x && x <= rect.max.x {
+                    let c = if ix.rem_euclid(major_every) == 0 {
+                        theme.grid_major
+                    } else {
+                        theme.grid_minor
+                    };
+                    painter.line_segment(
+                        [egui::pos2(x, rect.min.y), egui::pos2(x, rect.max.y)],
+                        egui::Stroke::new(1.0_f32, c),
+                    );
+                }
+            }
+            for dy in 0..rows {
+                let iy = start_iy + dy;
+                let y = rect.min.y + pan.y + (iy as f32) * step;
+                if y >= rect.min.y && y <= rect.max.y {
+                    let c = if iy.rem_euclid(major_every) == 0 {
+                        theme.grid_major
+                    } else {
+                        theme.grid_minor
+                    };
+                    painter.line_segment(
+                        [egui::pos2(rect.min.x, y), egui::pos2(rect.max.x, y)],
+                        egui::Stroke::new(1.0_f32, c),
+                    );
+                }
+            }
+        }
+        GridStyle::Crosshairs => {
+            for dx in 0..cols {
+                let ix = start_ix + dx;
+                let x = rect.min.x + pan.x + (ix as f32) * step;
+                if x < rect.min.x || x > rect.max.x {
+                    continue;
+                }
+                for dy in 0..rows {
+                    let iy = start_iy + dy;
+                    let y = rect.min.y + pan.y + (iy as f32) * step;
+                    if y < rect.min.y || y > rect.max.y {
+                        continue;
+                    }
+                    let is_major = ix.rem_euclid(major_every) == 0 && iy.rem_euclid(major_every) == 0;
+                    if is_major {
+                        let arm = 3.5;
+                        let st = egui::Stroke::new(1.1_f32, theme.grid_major);
+                        painter.line_segment([egui::pos2(x - arm, y), egui::pos2(x + arm, y)], st);
+                        painter.line_segment([egui::pos2(x, y - arm), egui::pos2(x, y + arm)], st);
+                    } else {
+                        painter.circle_filled(egui::pos2(x, y), 0.9, theme.grid_minor);
+                    }
+                }
+            }
+        }
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_bezier_wire(
     painter: &egui::Painter,
     from: egui::Pos2,
@@ -1819,6 +2613,7 @@ fn draw_bezier_wire(
     zoom: f32,
     dashed: bool,
     pulse_t: Option<f32>,
+    theme: &CanvasTheme,
 ) {
     let dx = ((to.x - from.x).abs() * 0.45).max(45.0 * zoom);
     let c1 = egui::pos2(from.x + dx, from.y);
@@ -1831,9 +2626,11 @@ fn draw_bezier_wire(
         zoom,
         dashed,
         pulse_t,
+        theme,
     );
 }
 
+#[allow(clippy::too_many_arguments)]
 fn draw_bezier_points(
     painter: &egui::Painter,
     pts: [egui::Pos2; 4],
@@ -1842,15 +2639,22 @@ fn draw_bezier_points(
     zoom: f32,
     dashed: bool,
     pulse_t: Option<f32>,
+    theme: &CanvasTheme,
 ) {
-    let segments = 24;
+    let segments = 26;
     let mut curve_pts = Vec::with_capacity(segments + 1);
     for i in 0..=segments {
         let t = i as f32 / segments as f32;
         curve_pts.push(eval_cubic_bezier(pts, t));
     }
 
-    let stroke = egui::Stroke::new((2.0 * zoom).max(1.0), color);
+    // Subtle soft glow under active solid wires
+    if !dashed {
+        let glow_stroke = egui::Stroke::new((4.8 * zoom).max(2.0), color.linear_multiply(0.16));
+        painter.add(egui::Shape::line(curve_pts.clone(), glow_stroke));
+    }
+
+    let stroke = egui::Stroke::new((2.05 * zoom).max(1.0), color);
     if dashed {
         for pair in curve_pts.chunks(2) {
             if pair.len() == 2 {
@@ -1865,23 +2669,18 @@ fn draw_bezier_points(
         let pulse_pos = eval_cubic_bezier(pts, t.clamp(0.0, 1.0));
         painter.circle_filled(
             pulse_pos,
-            7.5 * zoom,
-            egui::Color32::from_rgba_unmultiplied(110, 255, 195, 90),
+            8.0 * zoom,
+            theme.brand_accent.linear_multiply(0.35),
         );
-        painter.circle_filled(
-            pulse_pos,
-            4.2 * zoom,
-            egui::Color32::from_rgb(210, 255, 235),
-        );
+        painter.circle_filled(pulse_pos, 4.2 * zoom, theme.brand_accent);
     }
 
-    // Arrowhead at target port
     let tip = pts[3];
     let prev = curve_pts[segments - 1];
     let dir = (tip - prev).normalized();
     let perp = egui::vec2(-dir.y, dir.x);
-    let arrow_len = 8.0 * zoom;
-    let arrow_w = 4.5 * zoom;
+    let arrow_len = 8.2 * zoom;
+    let arrow_w = 4.6 * zoom;
     let left = tip - dir * arrow_len + perp * arrow_w;
     let right = tip - dir * arrow_len - perp * arrow_w;
     painter.add(egui::Shape::convex_polygon(
@@ -1890,25 +2689,24 @@ fn draw_bezier_points(
         egui::Stroke::NONE,
     ));
 
-    // Midpoint status badge pill
     if !label.is_empty() {
         let mid = eval_cubic_bezier(pts, 0.5);
         let font = egui::FontId::proportional((10.5 * zoom).max(8.0));
-        let galley = painter.layout_no_wrap(label.to_string(), font, egui::Color32::WHITE);
+        let galley = painter.layout_no_wrap(label.to_string(), font, theme.text_primary);
         let pill_rect = egui::Rect::from_center_size(
             mid,
-            galley.size() + egui::vec2(10.0 * zoom, 4.0 * zoom),
+            galley.size() + egui::vec2(11.0 * zoom, 4.5 * zoom),
         );
         painter.rect(
             pill_rect,
-            4.0 * zoom,
-            egui::Color32::from_rgba_unmultiplied(20, 24, 32, 225),
-            egui::Stroke::new(1.0_f32, color.linear_multiply(0.7)),
+            4.5 * zoom,
+            theme.pill_bg,
+            egui::Stroke::new(1.0_f32, color.linear_multiply(0.72)),
         );
         painter.galley(
-            pill_rect.min + egui::vec2(5.0 * zoom, 2.0 * zoom),
+            pill_rect.min + egui::vec2(5.5 * zoom, 2.2 * zoom),
             galley,
-            egui::Color32::from_rgb(225, 232, 244),
+            theme.text_primary,
         );
     }
 }
