@@ -325,9 +325,15 @@ fn fetch_via_upstox(explicit_token: &str) -> Result<IndianMarketSnapshot, String
 }
 
 pub fn compute_quote_from_closes(symbol: &str, name: &str, closes: &[f32]) -> Option<NseQuote> {
-    if closes.len() < 2 {
+    let clean: Vec<f32> = closes
+        .iter()
+        .copied()
+        .filter(|v| v.is_finite() && *v > 0.0)
+        .collect();
+    if clean.len() < 2 {
         return None;
     }
+    let closes = clean.as_slice();
     let last = *closes.last()?;
     let prev = closes[closes.len() - 2];
     let day_chg = if prev > 0.0 {
@@ -569,16 +575,30 @@ fn clean_rss_text(raw: &str) -> String {
         .trim_end_matches("]]>")
         .to_string();
 
-    // Decode common HTML entities first so embedded <a href=...> gets stripped cleanly
+    // Decode common HTML & numeric RSS entities before stripping tags
     for (ent, rep) in [
         ("&lt;", "<"),
         ("&gt;", ">"),
         ("&amp;", "&"),
+        ("&#038;", "&"),
         ("&quot;", "\""),
         ("&#39;", "'"),
         ("&apos;", "'"),
-        ("&nbsp;", " "),
         ("&#x27;", "'"),
+        ("&#8217;", "'"),
+        ("&#8216;", "'"),
+        ("&rsquo;", "'"),
+        ("&lsquo;", "'"),
+        ("&#8220;", "\""),
+        ("&#8221;", "\""),
+        ("&ldquo;", "\""),
+        ("&rdquo;", "\""),
+        ("&ndash;", "-"),
+        ("&mdash;", "-"),
+        ("&#8211;", "-"),
+        ("&#8212;", "-"),
+        ("&#8377;", "₹"),
+        ("&nbsp;", " "),
     ] {
         s = s.replace(ent, rep);
     }

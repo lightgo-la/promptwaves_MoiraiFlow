@@ -380,7 +380,7 @@ fn verify_claim_alignment(claim: &DebateClaim, passage: &SanitizedPassage) -> Re
         }
     }
 
-    // 3. Numeric percentage distortion check (e.g., exaggerating 4% -> 40% when passage cites percentages)
+    // 3. Numeric percentage distortion check (including sign flips like -4.2% vs +4.2%)
     let p_nums = extract_percent_numbers(&passage_lower);
     let c_nums = extract_percent_numbers(&claim_lower);
     if !p_nums.is_empty() && !c_nums.is_empty() {
@@ -411,10 +411,13 @@ fn verify_claim_alignment(claim: &DebateClaim, passage: &SanitizedPassage) -> Re
 fn extract_percent_numbers(text: &str) -> Vec<f32> {
     let mut nums = Vec::new();
     for raw in text.split_whitespace() {
-        let cleaned = raw.trim_matches(|c: char| !c.is_ascii_digit() && c != '.' && c != '%');
+        let cleaned =
+            raw.trim_matches(|c: char| !c.is_ascii_digit() && c != '.' && c != '%' && c != '-');
         if let Some(num_part) = cleaned.strip_suffix('%') {
             if let Ok(v) = num_part.parse::<f32>() {
-                nums.push(v);
+                if v.is_finite() {
+                    nums.push(v);
+                }
             }
         }
     }

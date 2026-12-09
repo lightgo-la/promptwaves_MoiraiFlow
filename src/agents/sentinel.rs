@@ -175,7 +175,20 @@ pub fn run_sentinel(items: &[RawFeedItem]) -> SentinelReport {
 fn normalize_for_detection(raw: &str) -> (String, String) {
     let cleaned: String = raw
         .chars()
-        .filter(|&c| !matches!(c, '\u{200B}' | '\u{200C}' | '\u{200D}' | '\u{FEFF}'))
+        .filter(|&c| {
+            !matches!(
+                c,
+                '\u{00AD}'
+                    | '\u{180E}'
+                    | '\u{200B}'
+                    | '\u{200C}'
+                    | '\u{200D}'
+                    | '\u{200E}'
+                    | '\u{200F}'
+                    | '\u{2060}'
+                    | '\u{FEFF}'
+            )
+        })
         .collect();
     let lower = cleaned.to_lowercase();
     let normalized = lower.split_whitespace().collect::<Vec<_>>().join(" ");

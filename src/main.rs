@@ -5,6 +5,8 @@ mod ai_client;
 mod app;
 mod market_data;
 mod models;
+#[cfg(test)]
+mod qc_qa_tests;
 mod scenarios;
 mod theme;
 

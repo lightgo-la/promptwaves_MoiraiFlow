@@ -696,6 +696,23 @@ fn normalize_anthropic_url(base_url: &str) -> String {
     }
 }
 
+fn extract_openai_text(resp: &Value) -> Option<String> {
+    let content = &resp["choices"][0]["message"]["content"];
+    if let Some(s) = content.as_str() {
+        return Some(s.to_string());
+    }
+    if let Some(arr) = content.as_array() {
+        let joined: Vec<&str> = arr
+            .iter()
+            .filter_map(|part| part["text"].as_str())
+            .collect();
+        if !joined.is_empty() {
+            return Some(joined.join("\n"));
+        }
+    }
+    None
+}
+
 fn extract_gemini_text(resp: &Value) -> Option<String> {
     let parts = resp["candidates"][0]["content"]["parts"].as_array()?;
     let mut non_thought = Vec::new();
@@ -795,9 +812,7 @@ fn call_llm(
                 }
                 Err(err) => return Err(err),
             };
-            resp["choices"][0]["message"]["content"]
-                .as_str()
-                .map(ToString::to_string)
+            extract_openai_text(&resp)
                 .ok_or_else(|| format!("Unexpected OpenAI response format: {}", resp))
         }
         AiProvider::Gemini => {

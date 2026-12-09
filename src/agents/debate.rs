@@ -196,10 +196,7 @@ fn score_passage_confidence(
                 } else {
                     mkt_bonus = -0.04;
                 }
-                tag = format!(
-                    "{} 1M {:+.1}% · RSI {:.0}",
-                    q.ticker, q.month_return_pct, q.rsi_14
-                );
+                tag = format!("{} · RSI {:.0} aligned", q.ticker, q.rsi_14);
                 break;
             }
         }
