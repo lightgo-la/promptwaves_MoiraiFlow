@@ -1,0 +1,23 @@
+# Rust / Cargo build outputs
+/target/
+**/*.rs.bk
+*.pdb
+
+# Local user settings & any potential API tokens (never commit secrets)
+moirai_settings.json
+.env
+.env.*
+*.key
+*.pem
+
+# Python cache
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# OS / Editor metadata
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
