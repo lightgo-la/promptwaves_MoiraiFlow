@@ -150,10 +150,25 @@ pub fn run_sentinel(items: &[RawFeedItem]) -> SentinelReport {
         }
     }
 
+    let sentiment_index = if passed_passages.is_empty() {
+        0.0
+    } else {
+        let net: f32 = passed_passages
+            .iter()
+            .map(|p| match p.stance_hint {
+                EvidenceStance::Positive => 1.0,
+                EvidenceStance::Negative => -1.0,
+                EvidenceStance::MacroNeutral => 0.0,
+            })
+            .sum();
+        (net / passed_passages.len() as f32).clamp(-1.0, 1.0)
+    };
+
     SentinelReport {
         total_received: items.len(),
         passed_passages,
         quarantined,
+        sentiment_index,
     }
 }
 

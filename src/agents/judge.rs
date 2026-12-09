@@ -36,6 +36,7 @@ pub fn run_judge(passages: &[SanitizedPassage], debate: &DebateReport) -> JudgeR
                     status: VerificationStatus::DiscardedUncited,
                     note: "Automatically discarded: missing document ID and passage index citation"
                         .to_string(),
+                    cited_excerpt: None,
                 });
             }
             Some(c) => {
@@ -46,6 +47,7 @@ pub fn run_judge(passages: &[SanitizedPassage], debate: &DebateReport) -> JudgeR
                             claim: claim.clone(),
                             status: VerificationStatus::DiscardedDistorted,
                             note: format!("{} distortion blocked: {}", c.tag(), distortion_reason),
+                            cited_excerpt: Some(passage.text.clone()),
                         });
                     } else {
                         match claim.agent {
@@ -65,6 +67,7 @@ pub fn run_judge(passages: &[SanitizedPassage], debate: &DebateReport) -> JudgeR
                             claim: claim.clone(),
                             status: VerificationStatus::Verified,
                             note: format!("{} existence and semantic alignment verified", c.tag()),
+                            cited_excerpt: Some(passage.text.clone()),
                         });
                     }
                 } else {
@@ -76,6 +79,7 @@ pub fn run_judge(passages: &[SanitizedPassage], debate: &DebateReport) -> JudgeR
                             "{} not found in Sentinel sanitized dataset; claim discarded",
                             c.tag()
                         ),
+                        cited_excerpt: None,
                     });
                 }
             }
@@ -141,6 +145,12 @@ pub fn run_judge(passages: &[SanitizedPassage], debate: &DebateReport) -> JudgeR
     };
     let calibrated_bull_prob = (0.5 + (raw_prob - 0.5) * shrinkage).clamp(0.15, 0.85);
     let expected_brier_score = calibrated_bull_prob * (1.0 - calibrated_bull_prob);
+    let forecast_statement = format!(
+        "30-Day NIFTY 50 (^NSEI) Regime Forecast: {} ({:.1}% calibrated bullish probability, Expected Brier Score {:.3}).",
+        direction.label(),
+        calibrated_bull_prob * 100.0,
+        expected_brier_score
+    );
 
     JudgeReport {
         records,
@@ -152,6 +162,7 @@ pub fn run_judge(passages: &[SanitizedPassage], debate: &DebateReport) -> JudgeR
         direction,
         calibrated_bull_prob,
         expected_brier_score,
+        forecast_statement,
         discarded_count,
     }
 }

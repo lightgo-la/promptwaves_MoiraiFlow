@@ -12,7 +12,10 @@ use crate::models::{
     RawFeedItem, VerificationStatus,
 };
 use crate::scenarios::{built_in_scenarios, ScenarioPreset};
-use crate::theme::{apply_theme, get_theme, CanvasTheme, GridStyle, THEMES, THEME_COUNT};
+use crate::theme::{
+    apply_theme, get_theme, CanvasTheme, CardStyle, GridStyle, ThemeCategory, WireStyle, THEMES,
+    THEME_COUNT,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NodeKind {
@@ -109,7 +112,9 @@ pub struct MoiraiFlowApp {
     zoom: f32,
     applied_theme_idx: Option<usize>,
     show_theme_gallery: bool,
+    gallery_filter: Option<ThemeCategory>,
     show_minimap: bool,
+    brand_icon_tex: egui::TextureHandle,
 
     // Custom feed form fields
     new_doc_id: String,
@@ -137,6 +142,7 @@ pub struct MoiraiFlowApp {
 impl MoiraiFlowApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         setup_system_fonts(&cc.egui_ctx);
+        let brand_icon_tex = load_brand_icon_texture(&cc.egui_ctx);
 
         let presets = built_in_scenarios();
         let initial = &presets[0];
@@ -168,7 +174,9 @@ impl MoiraiFlowApp {
             zoom: 0.96,
             applied_theme_idx: Some(ai_config.theme_index),
             show_theme_gallery: false,
+            gallery_filter: None,
             show_minimap: true,
+            brand_icon_tex,
             new_doc_id: "NSE-CUSTOM-1".to_string(),
             new_title: String::new(),
             new_source: "Analyst Note".to_string(),
@@ -574,27 +582,37 @@ impl eframe::App for MoiraiFlowApp {
                     .inner_margin(egui::Margin::symmetric(14.0, 8.0))
                     .show(ui, |ui| {
                         ui.horizontal_wrapped(|ui| {
-                            // Brand Badge
+                            // Brand Badge with Sleek App Emblem
                             egui::Frame::none()
                                 .fill(theme.brand_accent.linear_multiply(if theme.is_light() {
-                                    0.16
+                                    0.15
                                 } else {
                                     0.22
                                 }))
-                                .rounding(egui::Rounding::same(6.0))
+                                .rounding(egui::Rounding::same(7.0))
                                 .stroke(egui::Stroke::new(1.0_f32, theme.brand_accent))
-                                .inner_margin(egui::Margin::symmetric(9.0, 4.0))
+                                .inner_margin(egui::Margin::symmetric(8.0, 3.5))
                                 .show(ui, |ui| {
-                                    ui.label(
-                                        egui::RichText::new("MOIRAIFLOW")
-                                            .strong()
-                                            .size(13.5)
-                                            .color(if theme.is_light() {
-                                                theme.text_primary
-                                            } else {
-                                                theme.brand_accent
-                                            }),
-                                    );
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        ui.add(
+                                            egui::Image::new((
+                                                self.brand_icon_tex.id(),
+                                                egui::vec2(18.0, 18.0),
+                                            ))
+                                            .rounding(4.0),
+                                        );
+                                        ui.label(
+                                            egui::RichText::new("MOIRAIFLOW")
+                                                .strong()
+                                                .size(13.5)
+                                                .color(if theme.is_light() {
+                                                    theme.text_primary
+                                                } else {
+                                                    theme.brand_accent
+                                                }),
+                                        );
+                                    });
                                 });
 
                             ui.separator();
@@ -675,20 +693,30 @@ impl eframe::App for MoiraiFlowApp {
 
                             ui.separator();
 
-                            // 20-Theme Switcher + Quick Black/Light Toggles + Gallery
-                            if ui.small_button("◀").on_hover_text("Previous Theme").clicked() {
+                            // 20-Design Luxury Canvas Switcher + Quick OLED/Light Toggles + Studio Gallery
+                            if ui
+                                .small_button("◀")
+                                .on_hover_text("Previous Canvas Design")
+                                .clicked()
+                            {
                                 let prev = (self.ai_config.theme_index + THEME_COUNT - 1) % THEME_COUNT;
                                 self.set_theme(ctx, prev);
                             }
                             let mut chosen_theme = None;
                             egui::ComboBox::from_id_salt("theme_selector_top")
-                                .width(175.0)
+                                .width(190.0)
                                 .selected_text(theme.name)
                                 .show_ui(ui, |ui| {
                                     for (i, t) in THEMES.iter().enumerate() {
-                                        let label = format!("[{}] {}", t.category.tag(), t.name);
+                                        let label = format!(
+                                            "[{}] {}  ({})",
+                                            t.category.tag(),
+                                            t.name,
+                                            t.architecture_badge()
+                                        );
                                         if ui
                                             .selectable_label(self.ai_config.theme_index == i, label)
+                                            .on_hover_text(t.subtitle)
                                             .clicked()
                                         {
                                             chosen_theme = Some(i);
@@ -698,25 +726,33 @@ impl eframe::App for MoiraiFlowApp {
                             if let Some(i) = chosen_theme {
                                 self.set_theme(ctx, i);
                             }
-                            if ui.small_button("▶").on_hover_text("Next Theme").clicked() {
+                            if ui
+                                .small_button("▶")
+                                .on_hover_text("Next Canvas Design")
+                                .clicked()
+                            {
                                 let next = (self.ai_config.theme_index + 1) % THEME_COUNT;
                                 self.set_theme(ctx, next);
                             }
                             if ui
-                                .small_button("Black")
-                                .on_hover_text("Switch to Pure Black OLED")
+                                .small_button("OLED")
+                                .on_hover_text("Switch to 01. Pure Black OLED Glass")
                                 .clicked()
                             {
                                 self.set_theme(ctx, 0);
                             }
                             if ui
                                 .small_button("Light")
-                                .on_hover_text("Switch to Pure Daylight")
+                                .on_hover_text("Switch to 13. Pure Daylight Studio")
                                 .clicked()
                             {
                                 self.set_theme(ctx, 12);
                             }
-                            if ui.button("Themes (20)").clicked() {
+                            if ui
+                                .button("✦ Designs (20)")
+                                .on_hover_text("Open 20 Luxury Canvas Designs Studio Gallery")
+                                .clicked()
+                            {
                                 self.show_theme_gallery = !self.show_theme_gallery;
                             }
 
@@ -892,67 +928,88 @@ impl MoiraiFlowApp {
             return;
         }
         let active_idx = self.ai_config.theme_index;
+        let current_theme = *self.theme();
         let mut picked = None;
 
-        egui::Window::new("Design & Background Theme Gallery (20 Presets)")
+        egui::Window::new("✦ Luxury Canvas Design Studio (20 Architectural Presets)")
             .open(&mut open)
             .resizable(true)
-            .default_width(680.0)
+            .default_width(760.0)
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
-                    ui.label("Quick Filter Jump:");
-                    if ui.button("01. Pure Black OLED").clicked() {
-                        picked = Some(0);
+                    ui.label(
+                        egui::RichText::new("Category:")
+                            .strong()
+                            .color(current_theme.text_secondary),
+                    );
+                    for (filter_opt, label) in [
+                        (None, "All Designs (20)"),
+                        (Some(ThemeCategory::PureBlack), "OLED Black (3)"),
+                        (Some(ThemeCategory::Dark), "Executive & Cyber Dark (9)"),
+                        (Some(ThemeCategory::Light), "Studio & Editorial Light (8)"),
+                    ] {
+                        if ui
+                            .selectable_label(self.gallery_filter == filter_opt, label)
+                            .clicked()
+                        {
+                            self.gallery_filter = filter_opt;
+                        }
                     }
-                    if ui.button("03. Bloomberg Terminal").clicked() {
-                        picked = Some(2);
-                    }
-                    if ui.button("04. Midnight Quant").clicked() {
-                        picked = Some(3);
-                    }
-                    if ui.button("12. Blueprint Architect").clicked() {
-                        picked = Some(11);
-                    }
-                    if ui.button("13. Pure Daylight (Light)").clicked() {
-                        picked = Some(12);
-                    }
-                    if ui.button("15. Financial Times Warm").clicked() {
-                        picked = Some(14);
-                    }
+                    ui.separator();
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Active: {} ({})",
+                            current_theme.name,
+                            current_theme.architecture_badge()
+                        ))
+                        .small()
+                        .color(current_theme.brand_accent),
+                    );
                 });
                 ui.separator();
 
-                egui::ScrollArea::vertical().max_height(470.0).show(ui, |ui| {
+                let visible_themes: Vec<(usize, &'static CanvasTheme)> = THEMES
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| {
+                        self.gallery_filter
+                            .map(|cat| t.category == cat)
+                            .unwrap_or(true)
+                    })
+                    .collect();
+
+                egui::ScrollArea::vertical().max_height(520.0).show(ui, |ui| {
                     egui::Grid::new("theme_swatch_grid")
                         .num_columns(2)
-                        .spacing([12.0, 10.0])
+                        .spacing([14.0, 12.0])
                         .show(ui, |ui| {
-                            for (idx, t) in THEMES.iter().enumerate() {
+                            for (col_idx, (idx, t)) in visible_themes.iter().copied().enumerate() {
                                 let is_active = idx == active_idx;
                                 let border = if is_active {
-                                    egui::Stroke::new(2.2_f32, t.brand_accent)
+                                    egui::Stroke::new(2.4_f32, t.brand_accent)
                                 } else {
                                     egui::Stroke::new(1.0_f32, t.card_border)
                                 };
 
                                 egui::Frame::none()
-                                    .fill(t.canvas_bg)
-                                    .rounding(egui::Rounding::same(9.0))
+                                    .fill(t.panel_bg)
+                                    .rounding(egui::Rounding::same(11.0))
                                     .stroke(border)
-                                    .inner_margin(egui::Margin::same(10.0))
+                                    .inner_margin(egui::Margin::same(11.0))
                                     .show(ui, |ui| {
-                                        ui.set_min_width(305.0);
+                                        ui.set_min_width(342.0);
                                         ui.horizontal(|ui| {
                                             ui.label(
                                                 egui::RichText::new(t.name)
                                                     .strong()
+                                                    .size(13.2)
                                                     .color(t.text_primary),
                                             );
                                             ui.with_layout(
                                                 egui::Layout::right_to_left(egui::Align::Center),
                                                 |ui| {
                                                     let btn_txt = if is_active {
-                                                        "Active"
+                                                        "✓ Active"
                                                     } else {
                                                         "Apply"
                                                     };
@@ -962,43 +1019,75 @@ impl MoiraiFlowApp {
                                                     ui.label(
                                                         egui::RichText::new(t.category.tag())
                                                             .small()
+                                                            .strong()
                                                             .color(t.brand_accent),
                                                     );
                                                 },
                                             );
                                         });
+
+                                        ui.label(
+                                            egui::RichText::new(t.subtitle)
+                                                .small()
+                                                .color(t.text_muted),
+                                        );
                                         ui.add_space(4.0);
-                                        // Color swatch chips preview
-                                        let (swatch_rect, resp) = ui.allocate_exact_size(
-                                            egui::vec2(290.0, 22.0),
+
+                                        // Live miniature vector canvas preview (grid + 2 styled nodes + wire)
+                                        let (preview_rect, resp) = ui.allocate_exact_size(
+                                            egui::vec2(334.0, 58.0),
                                             egui::Sense::click(),
                                         );
                                         if resp.clicked() {
                                             picked = Some(idx);
                                         }
-                                        let p = ui.painter();
-                                        let colors = [
-                                            t.card_bg,
-                                            t.brand_accent,
-                                            t.positive,
-                                            t.warning,
-                                            t.negative,
-                                            t.purple,
-                                        ];
-                                        let w = swatch_rect.width() / colors.len() as f32;
-                                        for (ci, &c) in colors.iter().enumerate() {
-                                            let r = egui::Rect::from_min_size(
-                                                egui::pos2(
-                                                    swatch_rect.min.x + ci as f32 * w,
-                                                    swatch_rect.min.y,
-                                                ),
-                                                egui::vec2(w - 3.0, swatch_rect.height()),
+                                        draw_gallery_mini_canvas(
+                                            ui.painter(),
+                                            preview_rect,
+                                            t,
+                                            resp.hovered() || is_active,
+                                        );
+
+                                        ui.add_space(5.0);
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(t.architecture_badge())
+                                                    .small()
+                                                    .color(t.text_secondary),
                                             );
-                                            p.rect_filled(r, 4.0, c);
-                                        }
+                                            ui.with_layout(
+                                                egui::Layout::right_to_left(egui::Align::Center),
+                                                |ui| {
+                                                    let (sw_rect, sw_resp) = ui.allocate_exact_size(
+                                                        egui::vec2(96.0, 12.0),
+                                                        egui::Sense::click(),
+                                                    );
+                                                    if sw_resp.clicked() {
+                                                        picked = Some(idx);
+                                                    }
+                                                    let p = ui.painter();
+                                                    let colors = [
+                                                        t.brand_accent,
+                                                        t.positive,
+                                                        t.info,
+                                                        t.warning,
+                                                        t.negative,
+                                                        t.purple,
+                                                    ];
+                                                    let step = sw_rect.width() / colors.len() as f32;
+                                                    for (ci, &c) in colors.iter().enumerate() {
+                                                        let center = egui::pos2(
+                                                            sw_rect.min.x + (ci as f32 + 0.5) * step,
+                                                            sw_rect.center().y,
+                                                        );
+                                                        p.circle_filled(center, 4.4, c);
+                                                    }
+                                                },
+                                            );
+                                        });
                                     });
 
-                                if idx % 2 == 1 {
+                                if col_idx % 2 == 1 {
                                     ui.end_row();
                                 }
                             }
@@ -1187,7 +1276,7 @@ impl MoiraiFlowApp {
                                 ui.label(egui::RichText::new("Filter Models:").small());
                                 ui.add(
                                     egui::TextEdit::singleline(&mut self.model_filter)
-                                        .hint_text("e.g. gemini-2.5, gpt-4o, claude...")
+                                        .hint_text("e.g. gemini-4-carbon, gpt-5.4, claude-sonnet-5-5...")
                                         .desired_width(225.0),
                                 );
                                 if !self.model_filter.is_empty()
@@ -1297,12 +1386,8 @@ impl MoiraiFlowApp {
 
         let painter = ui.painter_at(canvas_rect);
 
-        // Ambient glow + architectural grid
-        painter.circle_filled(
-            canvas_rect.center(),
-            canvas_rect.width().min(canvas_rect.height()) * 0.45,
-            theme.canvas_vignette,
-        );
+        // Multi-orb studio ambient lighting + architectural canvas grid
+        draw_canvas_ambient_backdrop(&painter, canvas_rect, theme);
         draw_canvas_grid(&painter, canvas_rect, self.pan, self.zoom, theme);
 
         // Bezier pipeline connections
@@ -1359,15 +1444,26 @@ impl MoiraiFlowApp {
         theme: &CanvasTheme,
     ) {
         let hud_rect = egui::Rect::from_min_size(
-            egui::pos2(canvas_rect.min.x + 14.0, canvas_rect.max.y - 44.0),
-            egui::vec2(485.0, 32.0),
+            egui::pos2(canvas_rect.min.x + 14.0, canvas_rect.max.y - 46.0),
+            egui::vec2(620.0_f32.min((canvas_rect.width() - 220.0).max(380.0)), 34.0),
         );
         painter.rect(
             hud_rect,
-            8.0,
+            9.0,
             theme.hud_bg,
-            egui::Stroke::new(1.0_f32, theme.hud_border),
+            egui::Stroke::new(1.1_f32, theme.hud_border),
         );
+        // Subtle specular top hairline on floating HUD bar
+        painter.line_segment(
+            [
+                egui::pos2(hud_rect.min.x + 9.0, hud_rect.min.y + 1.0),
+                egui::pos2(hud_rect.max.x - 9.0, hud_rect.min.y + 1.0),
+            ],
+            egui::Stroke::new(1.0_f32, theme.brand_accent.linear_multiply(0.28)),
+        );
+
+        let mut theme_change: Option<usize> = None;
+        let ctx = ui.ctx().clone();
 
         let mut child = ui.new_child(
             egui::UiBuilder::new()
@@ -1391,7 +1487,7 @@ impl MoiraiFlowApp {
             self.zoom = (avail_w / 1470.0).clamp(0.55, 1.15);
             self.pan = egui::vec2(24.0, 34.0);
         }
-        if child.small_button("Align Nodes").clicked() {
+        if child.small_button("Align").clicked() {
             self.nodes = default_node_layout();
         }
         child.separator();
@@ -1406,11 +1502,39 @@ impl MoiraiFlowApp {
             self.show_minimap = !self.show_minimap;
         }
         child.separator();
+        if child
+            .small_button("◀")
+            .on_hover_text("Previous Luxury Canvas Design")
+            .clicked()
+        {
+            theme_change = Some((self.ai_config.theme_index + THEME_COUNT - 1) % THEME_COUNT);
+        }
+        if child
+            .small_button(format!("✦ {}", theme.name))
+            .on_hover_text(format!(
+                "{} — Click to open 20 Canvas Designs Gallery",
+                theme.architecture_badge()
+            ))
+            .clicked()
+        {
+            self.show_theme_gallery = !self.show_theme_gallery;
+        }
+        if child
+            .small_button("▶")
+            .on_hover_text("Next Luxury Canvas Design")
+            .clicked()
+        {
+            theme_change = Some((self.ai_config.theme_index + 1) % THEME_COUNT);
+        }
         child.label(
-            egui::RichText::new(format!("Theme: {}", theme.name))
+            egui::RichText::new(theme.architecture_badge())
                 .small()
                 .color(theme.text_muted),
         );
+
+        if let Some(next_idx) = theme_change {
+            self.set_theme(&ctx, next_idx);
+        }
     }
 
     fn draw_minimap(&self, painter: &egui::Painter, canvas_rect: egui::Rect, theme: &CanvasTheme) {
@@ -1620,21 +1744,52 @@ impl MoiraiFlowApp {
             .unwrap_or(false);
 
         let accent = node.kind.accent(theme);
-        let rounding = 11.0 * self.zoom;
+        let rounding = match theme.card_style {
+            CardStyle::SwissEditorial => 5.5 * self.zoom,
+            CardStyle::ChamferedTech => 0.0,
+            _ => 12.0 * self.zoom,
+        };
 
-        // Multi-layer soft elevation shadow
-        let shadow_offset = egui::vec2(0.0, 5.0 * self.zoom);
-        painter.rect_filled(
-            rect.translate(shadow_offset).expand(2.0 * self.zoom),
-            rounding + 2.0 * self.zoom,
-            theme.card_shadow,
-        );
+        // Multi-layer soft elevation shadow + optional NeonBloom aura
+        let shadow_offset = egui::vec2(0.0, 6.0 * self.zoom);
+        if theme.card_style == CardStyle::ChamferedTech {
+            let cut = 11.5 * self.zoom;
+            painter.add(egui::Shape::convex_polygon(
+                chamfered_rect_points(rect.translate(shadow_offset).expand(1.5 * self.zoom), cut),
+                theme.card_shadow,
+                egui::Stroke::NONE,
+            ));
+        } else {
+            painter.rect_filled(
+                rect.translate(shadow_offset).expand(2.5 * self.zoom),
+                rounding + 2.5 * self.zoom,
+                theme.card_shadow,
+            );
+        }
+
+        if theme.card_style == CardStyle::NeonBloom {
+            let halo_c = if selected || is_executing {
+                accent.linear_multiply(0.32)
+            } else {
+                accent.linear_multiply(0.16)
+            };
+            painter.rect_stroke(
+                rect.expand(4.0 * self.zoom),
+                rounding + 3.5 * self.zoom,
+                egui::Stroke::new(3.2_f32 * self.zoom, halo_c),
+            );
+            painter.rect_stroke(
+                rect.expand(1.8 * self.zoom),
+                rounding + 1.5 * self.zoom,
+                egui::Stroke::new(1.4_f32 * self.zoom, accent.linear_multiply(0.28)),
+            );
+        }
 
         if is_executing {
             painter.rect_stroke(
-                rect.expand(4.5 * self.zoom),
-                rounding + 3.0 * self.zoom,
-                egui::Stroke::new(2.5_f32, theme.brand_accent),
+                rect.expand(5.0 * self.zoom),
+                (rounding + 4.0 * self.zoom).max(4.0),
+                egui::Stroke::new(2.6_f32, theme.brand_accent),
             );
         }
 
@@ -1650,7 +1805,7 @@ impl MoiraiFlowApp {
         } else if selected {
             accent
         } else if hovered {
-            accent.linear_multiply(0.75)
+            accent.linear_multiply(0.82)
         } else {
             theme.card_border
         };
@@ -1662,69 +1817,225 @@ impl MoiraiFlowApp {
             1.15_f32
         };
 
-        painter.rect(
-            rect,
-            rounding,
-            bg,
-            egui::Stroke::new(border_width, border_color),
-        );
-
-        // Header bar with Stage Badge + Title
-        let header_h = 31.0 * self.zoom;
+        let header_h = 32.0 * self.zoom;
         let header_rect = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), header_h));
-        painter.rect_filled(
-            header_rect,
-            egui::Rounding {
-                nw: rounding,
-                ne: rounding,
-                sw: 0.0,
-                se: 0.0,
-            },
-            accent.linear_multiply(if theme.is_light() { 0.14 } else { 0.22 }),
-        );
+        let header_tint = accent.linear_multiply(if theme.is_light() { 0.13 } else { 0.22 });
+
+        match theme.card_style {
+            CardStyle::ChamferedTech => {
+                let cut = 11.5 * self.zoom;
+                painter.add(egui::Shape::convex_polygon(
+                    chamfered_rect_points(rect, cut),
+                    bg,
+                    egui::Stroke::new(border_width, border_color),
+                ));
+                painter.add(egui::Shape::convex_polygon(
+                    chamfered_top_band_points(header_rect, cut),
+                    header_tint,
+                    egui::Stroke::NONE,
+                ));
+                // Precision HUD corner reticle brackets
+                draw_corner_brackets(
+                    painter,
+                    rect.shrink(3.2 * self.zoom),
+                    7.5 * self.zoom,
+                    egui::Stroke::new(1.15_f32, accent.linear_multiply(0.78)),
+                );
+            }
+            CardStyle::Glassmorphic => {
+                painter.rect(
+                    rect,
+                    rounding,
+                    bg,
+                    egui::Stroke::new(border_width, border_color),
+                );
+                painter.rect_filled(
+                    header_rect,
+                    egui::Rounding {
+                        nw: rounding,
+                        ne: rounding,
+                        sw: 0.0,
+                        se: 0.0,
+                    },
+                    header_tint,
+                );
+                // Inner 1px specular glass rim reflection along top edge
+                let spec_c = if theme.is_light() {
+                    egui::Color32::from_white_alpha(190)
+                } else {
+                    accent.linear_multiply(0.38)
+                };
+                painter.line_segment(
+                    [
+                        egui::pos2(rect.min.x + rounding, rect.min.y + 1.0),
+                        egui::pos2(rect.max.x - rounding, rect.min.y + 1.0),
+                    ],
+                    egui::Stroke::new(1.0_f32, spec_c),
+                );
+            }
+            CardStyle::ExecutiveSpine => {
+                painter.rect(
+                    rect,
+                    rounding,
+                    bg,
+                    egui::Stroke::new(border_width, border_color),
+                );
+                painter.rect_filled(
+                    header_rect,
+                    egui::Rounding {
+                        nw: rounding,
+                        ne: rounding,
+                        sw: 0.0,
+                        se: 0.0,
+                    },
+                    header_tint.linear_multiply(0.75),
+                );
+                // Left vertical luminous spine bar
+                let spine_w = (4.6 * self.zoom).max(2.5);
+                let spine_rect = egui::Rect::from_min_size(
+                    egui::pos2(rect.min.x + 1.0, rect.min.y + 6.0 * self.zoom),
+                    egui::vec2(spine_w, rect.height() - 12.0 * self.zoom),
+                );
+                painter.rect_filled(spine_rect, spine_w * 0.5, accent);
+            }
+            CardStyle::NeonBloom => {
+                painter.rect(
+                    rect,
+                    rounding,
+                    bg,
+                    egui::Stroke::new(border_width, border_color),
+                );
+                painter.rect_filled(
+                    header_rect,
+                    egui::Rounding {
+                        nw: rounding,
+                        ne: rounding,
+                        sw: 0.0,
+                        se: 0.0,
+                    },
+                    header_tint,
+                );
+            }
+            CardStyle::SwissEditorial => {
+                painter.rect(
+                    rect,
+                    rounding,
+                    bg,
+                    egui::Stroke::new(border_width, border_color),
+                );
+                painter.rect_filled(
+                    header_rect,
+                    egui::Rounding {
+                        nw: rounding,
+                        ne: rounding,
+                        sw: 0.0,
+                        se: 0.0,
+                    },
+                    header_tint.linear_multiply(0.85),
+                );
+                // Editorial double-rule header underline
+                painter.line_segment(
+                    [
+                        egui::pos2(header_rect.min.x + 8.0 * self.zoom, header_rect.max.y - 2.4 * self.zoom),
+                        egui::pos2(header_rect.max.x - 8.0 * self.zoom, header_rect.max.y - 2.4 * self.zoom),
+                    ],
+                    egui::Stroke::new(1.0_f32, accent.linear_multiply(0.55)),
+                );
+            }
+        }
+
+        let divider_stroke = if theme.card_style == CardStyle::NeonBloom {
+            egui::Stroke::new(1.35_f32, accent.linear_multiply(0.75))
+        } else {
+            egui::Stroke::new(1.0_f32, border_color.linear_multiply(0.55))
+        };
         painter.line_segment(
             [
                 egui::pos2(header_rect.min.x, header_rect.max.y),
                 egui::pos2(header_rect.max.x, header_rect.max.y),
             ],
-            egui::Stroke::new(1.0_f32, border_color.linear_multiply(0.55)),
+            divider_stroke,
         );
 
+        let left_pad = if theme.card_style == CardStyle::ExecutiveSpine {
+            14.5 * self.zoom
+        } else {
+            11.5 * self.zoom
+        };
         painter.circle_filled(
-            egui::pos2(header_rect.min.x + 11.0 * self.zoom, header_rect.center().y),
+            egui::pos2(header_rect.min.x + left_pad, header_rect.center().y),
             3.6 * self.zoom,
             accent,
         );
         painter.text(
-            egui::pos2(header_rect.min.x + 20.0 * self.zoom, header_rect.center().y),
+            egui::pos2(
+                header_rect.min.x + left_pad + 8.5 * self.zoom,
+                header_rect.center().y,
+            ),
             egui::Align2::LEFT_CENTER,
             node.kind.title(),
-            egui::FontId::proportional((12.5 * self.zoom).max(8.5)),
+            egui::FontId::proportional((12.3 * self.zoom).max(8.5)),
             theme.text_primary,
         );
 
-        // Double-ring connector ports
-        let port_r = 5.2 * self.zoom;
+        // Sleek stage micro-pill in top-right of node card header
+        if self.zoom >= 0.72 {
+            let badge_font = egui::FontId::proportional((8.6 * self.zoom).max(7.0));
+            let badge_galley = painter.layout_no_wrap(
+                node.kind.stage_badge().to_string(),
+                badge_font,
+                if theme.is_light() {
+                    theme.text_primary
+                } else {
+                    accent
+                },
+            );
+            let badge_size = badge_galley.size() + egui::vec2(8.0 * self.zoom, 3.0 * self.zoom);
+            let badge_rect = egui::Rect::from_center_size(
+                egui::pos2(
+                    header_rect.max.x - badge_size.x * 0.5 - 8.5 * self.zoom,
+                    header_rect.center().y,
+                ),
+                badge_size,
+            );
+            if badge_rect.min.x > header_rect.min.x + 135.0 * self.zoom {
+                painter.rect(
+                    badge_rect,
+                    3.5 * self.zoom,
+                    theme.pill_bg,
+                    egui::Stroke::new(0.9_f32, accent.linear_multiply(0.65)),
+                );
+                painter.galley(
+                    badge_rect.min + egui::vec2(4.0 * self.zoom, 1.5 * self.zoom),
+                    badge_galley,
+                    theme.text_primary,
+                );
+            }
+        }
+
+        // Styled input/output connector ports matching CardStyle
+        let port_r = 5.3 * self.zoom;
         if node.kind != NodeKind::Input {
             let in_p = egui::pos2(rect.min.x, rect.center().y);
-            painter.circle_filled(in_p, port_r, bg);
-            painter.circle_stroke(in_p, port_r, egui::Stroke::new(1.8_f32, accent));
-            painter.circle_filled(in_p, port_r * 0.45, accent);
+            draw_styled_port(painter, in_p, port_r, bg, accent, theme.card_style);
         }
         if node.kind != NodeKind::Portfolio {
             let out_p = egui::pos2(rect.max.x, rect.center().y);
-            painter.circle_filled(out_p, port_r, bg);
-            painter.circle_stroke(out_p, port_r, egui::Stroke::new(1.8_f32, accent));
-            painter.circle_filled(out_p, port_r * 0.45, accent);
+            draw_styled_port(painter, out_p, port_r, bg, accent, theme.card_style);
         }
 
         // Body summary lines
+        let text_x = if theme.card_style == CardStyle::ExecutiveSpine {
+            rect.min.x + 15.0 * self.zoom
+        } else {
+            rect.min.x + 12.0 * self.zoom
+        };
         let lines = self.node_summary_lines(node.kind, theme);
         let mut y = header_rect.max.y + 9.0 * self.zoom;
         let line_step = 17.5 * self.zoom;
         for (text, color) in lines {
             painter.text(
-                egui::pos2(rect.min.x + 12.0 * self.zoom, y),
+                egui::pos2(text_x, y),
                 egui::Align2::LEFT_TOP,
                 text,
                 egui::FontId::proportional((11.2 * self.zoom).max(8.0)),
@@ -1735,8 +2046,8 @@ impl MoiraiFlowApp {
 
         // Embedded mini visual metric bar at the bottom of the card
         let bar_rect = egui::Rect::from_min_size(
-            egui::pos2(rect.min.x + 12.0 * self.zoom, rect.max.y - 14.0 * self.zoom),
-            egui::vec2(rect.width() - 24.0 * self.zoom, 5.5 * self.zoom),
+            egui::pos2(text_x, rect.max.y - 14.0 * self.zoom),
+            egui::vec2(rect.max.x - text_x - 12.0 * self.zoom, 5.5 * self.zoom),
         );
         self.draw_node_mini_bar(painter, node.kind, bar_rect, theme);
     }
@@ -2503,6 +2814,349 @@ fn kpi_tile(
         });
 }
 
+fn draw_canvas_ambient_backdrop(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    theme: &CanvasTheme,
+) {
+    let min_dim = rect.width().min(rect.height());
+    // Primary soft studio ambient orb
+    painter.circle_filled(rect.center(), min_dim * 0.48, theme.canvas_vignette);
+
+    // Secondary offset brand-accent & teal ambient washes for depth
+    let wash_alpha = if theme.is_light() { 0.045 } else { 0.065 };
+    painter.circle_filled(
+        egui::pos2(
+            rect.min.x + rect.width() * 0.22,
+            rect.min.y + rect.height() * 0.26,
+        ),
+        min_dim * 0.36,
+        theme.brand_accent.linear_multiply(wash_alpha),
+    );
+    painter.circle_filled(
+        egui::pos2(
+            rect.min.x + rect.width() * 0.78,
+            rect.min.y + rect.height() * 0.72,
+        ),
+        min_dim * 0.34,
+        theme.purple.linear_multiply(wash_alpha * 0.85),
+    );
+}
+
+fn chamfered_rect_points(r: egui::Rect, cut: f32) -> Vec<egui::Pos2> {
+    let c = cut.min(r.width() * 0.25).min(r.height() * 0.25);
+    vec![
+        egui::pos2(r.min.x + c, r.min.y),
+        egui::pos2(r.max.x - c, r.min.y),
+        egui::pos2(r.max.x, r.min.y + c),
+        egui::pos2(r.max.x, r.max.y - c),
+        egui::pos2(r.max.x - c, r.max.y),
+        egui::pos2(r.min.x + c, r.max.y),
+        egui::pos2(r.min.x, r.max.y - c),
+        egui::pos2(r.min.x, r.min.y + c),
+    ]
+}
+
+fn chamfered_top_band_points(r: egui::Rect, cut: f32) -> Vec<egui::Pos2> {
+    let c = cut.min(r.width() * 0.25).min(r.height() * 0.8);
+    vec![
+        egui::pos2(r.min.x + c, r.min.y),
+        egui::pos2(r.max.x - c, r.min.y),
+        egui::pos2(r.max.x, r.min.y + c),
+        egui::pos2(r.max.x, r.max.y),
+        egui::pos2(r.min.x, r.max.y),
+        egui::pos2(r.min.x, r.min.y + c),
+    ]
+}
+
+fn draw_corner_brackets(
+    painter: &egui::Painter,
+    r: egui::Rect,
+    arm: f32,
+    stroke: egui::Stroke,
+) {
+    // Top-left
+    painter.line_segment([r.left_top(), egui::pos2(r.min.x + arm, r.min.y)], stroke);
+    painter.line_segment([r.left_top(), egui::pos2(r.min.x, r.min.y + arm)], stroke);
+    // Top-right
+    painter.line_segment([r.right_top(), egui::pos2(r.max.x - arm, r.min.y)], stroke);
+    painter.line_segment([r.right_top(), egui::pos2(r.max.x, r.min.y + arm)], stroke);
+    // Bottom-left
+    painter.line_segment([r.left_bottom(), egui::pos2(r.min.x + arm, r.max.y)], stroke);
+    painter.line_segment([r.left_bottom(), egui::pos2(r.min.x, r.max.y - arm)], stroke);
+    // Bottom-right
+    painter.line_segment([r.right_bottom(), egui::pos2(r.max.x - arm, r.max.y)], stroke);
+    painter.line_segment([r.right_bottom(), egui::pos2(r.max.x, r.max.y - arm)], stroke);
+}
+
+fn draw_styled_port(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    r: f32,
+    bg: egui::Color32,
+    accent: egui::Color32,
+    style: CardStyle,
+) {
+    match style {
+        CardStyle::ChamferedTech => {
+            let pts = vec![
+                egui::pos2(center.x, center.y - r * 1.15),
+                egui::pos2(center.x + r * 1.15, center.y),
+                egui::pos2(center.x, center.y + r * 1.15),
+                egui::pos2(center.x - r * 1.15, center.y),
+            ];
+            painter.add(egui::Shape::convex_polygon(
+                pts,
+                bg,
+                egui::Stroke::new(1.7_f32, accent),
+            ));
+            painter.circle_filled(center, r * 0.38, accent);
+        }
+        CardStyle::SwissEditorial => {
+            let box_r = egui::Rect::from_center_size(center, egui::vec2(r * 1.85, r * 1.85));
+            painter.rect(box_r, 2.2, bg, egui::Stroke::new(1.6_f32, accent));
+            painter.rect_filled(box_r.shrink(r * 0.45), 1.0, accent);
+        }
+        CardStyle::NeonBloom => {
+            painter.circle_filled(center, r * 1.5, accent.linear_multiply(0.24));
+            painter.circle_filled(center, r, bg);
+            painter.circle_stroke(center, r, egui::Stroke::new(1.9_f32, accent));
+            painter.circle_filled(center, r * 0.48, accent);
+        }
+        _ => {
+            painter.circle_filled(center, r, bg);
+            painter.circle_stroke(center, r, egui::Stroke::new(1.8_f32, accent));
+            painter.circle_filled(center, r * 0.45, accent);
+        }
+    }
+}
+
+fn draw_gallery_mini_canvas(
+    painter: &egui::Painter,
+    rect: egui::Rect,
+    t: &CanvasTheme,
+    highlighted: bool,
+) {
+    painter.rect(
+        rect,
+        7.0,
+        t.canvas_bg,
+        egui::Stroke::new(
+            if highlighted { 1.3_f32 } else { 1.0_f32 },
+            if highlighted {
+                t.brand_accent.linear_multiply(0.8)
+            } else {
+                t.card_border.linear_multiply(0.7)
+            },
+        ),
+    );
+    let inner = rect.shrink(3.0);
+    let clip = painter.with_clip_rect(inner);
+    clip.circle_filled(inner.center(), inner.height() * 0.7, t.canvas_vignette);
+
+    // Mini grid texture sample
+    match t.grid_style {
+        GridStyle::Dots => {
+            let mut x = inner.min.x + 8.0;
+            while x < inner.max.x {
+                let mut y = inner.min.y + 8.0;
+                while y < inner.max.y {
+                    clip.circle_filled(egui::pos2(x, y), 1.0, t.grid_major);
+                    y += 12.0;
+                }
+                x += 14.0;
+            }
+        }
+        GridStyle::Lines => {
+            let mut x = inner.min.x + 14.0;
+            while x < inner.max.x {
+                clip.line_segment(
+                    [egui::pos2(x, inner.min.y), egui::pos2(x, inner.max.y)],
+                    egui::Stroke::new(0.8_f32, t.grid_minor),
+                );
+                x += 18.0;
+            }
+            let mut y = inner.min.y + 13.0;
+            while y < inner.max.y {
+                clip.line_segment(
+                    [egui::pos2(inner.min.x, y), egui::pos2(inner.max.x, y)],
+                    egui::Stroke::new(0.8_f32, t.grid_minor),
+                );
+                y += 16.0;
+            }
+        }
+        GridStyle::Crosshairs => {
+            let mut x = inner.min.x + 16.0;
+            while x < inner.max.x {
+                let mut y = inner.min.y + 15.0;
+                while y < inner.max.y {
+                    let st = egui::Stroke::new(0.9_f32, t.grid_major);
+                    clip.line_segment([egui::pos2(x - 2.5, y), egui::pos2(x + 2.5, y)], st);
+                    clip.line_segment([egui::pos2(x, y - 2.5), egui::pos2(x, y + 2.5)], st);
+                    y += 22.0;
+                }
+                x += 26.0;
+            }
+        }
+        GridStyle::HexMatrix => {
+            let r = 10.0_f32;
+            let dx = 1.5 * r;
+            let dy = 1.732 * r;
+            let mut col = 0;
+            let mut x = inner.min.x + 8.0;
+            while x < inner.max.x + r {
+                let y_off = if col % 2 == 1 { dy * 0.5 } else { 0.0 };
+                let mut y = inner.min.y + y_off;
+                while y < inner.max.y + r {
+                    draw_hex_outline(&clip, egui::pos2(x, y), r, egui::Stroke::new(0.8_f32, t.grid_major));
+                    y += dy;
+                }
+                x += dx;
+                col += 1;
+            }
+        }
+        GridStyle::Isometric => {
+            let st = egui::Stroke::new(0.8_f32, t.grid_minor);
+            let mut k = -60.0;
+            while k < inner.width() + 60.0 {
+                clip.line_segment(
+                    [
+                        egui::pos2(inner.min.x + k, inner.min.y),
+                        egui::pos2(inner.min.x + k + 75.0, inner.max.y),
+                    ],
+                    st,
+                );
+                clip.line_segment(
+                    [
+                        egui::pos2(inner.min.x + k + 75.0, inner.min.y),
+                        egui::pos2(inner.min.x + k, inner.max.y),
+                    ],
+                    st,
+                );
+                k += 24.0;
+            }
+        }
+        GridStyle::RadarRings => {
+            let c = inner.center();
+            for rad in [14.0, 28.0, 44.0, 62.0] {
+                clip.circle_stroke(c, rad, egui::Stroke::new(0.85_f32, t.grid_major));
+            }
+            clip.line_segment(
+                [egui::pos2(inner.min.x, c.y), egui::pos2(inner.max.x, c.y)],
+                egui::Stroke::new(0.7_f32, t.grid_minor),
+            );
+        }
+        GridStyle::CircuitBoard => {
+            let st = egui::Stroke::new(0.9_f32, t.grid_major);
+            let mut x = inner.min.x + 14.0;
+            while x < inner.max.x - 14.0 {
+                clip.line_segment([egui::pos2(x, inner.min.y + 10.0), egui::pos2(x + 8.0, inner.min.y + 18.0)], st);
+                clip.circle_stroke(egui::pos2(x + 8.0, inner.min.y + 18.0), 1.8, st);
+                x += 28.0;
+            }
+        }
+        GridStyle::EditorialClean => {
+            draw_corner_brackets(&clip, inner.shrink(4.0), 7.0, egui::Stroke::new(1.0_f32, t.grid_major));
+        }
+    }
+
+    // Two miniature node cards + wire preview showing CardStyle and WireStyle
+    let n1 = egui::Rect::from_min_size(
+        egui::pos2(inner.min.x + 16.0, inner.center().y - 16.0),
+        egui::vec2(88.0, 32.0),
+    );
+    let n2 = egui::Rect::from_min_size(
+        egui::pos2(inner.max.x - 104.0, inner.center().y - 16.0),
+        egui::vec2(88.0, 32.0),
+    );
+    let p_from = egui::pos2(n1.max.x, n1.center().y);
+    let p_to = egui::pos2(n2.min.x, n2.center().y);
+
+    match t.wire_style {
+        WireStyle::MetroChamfer => {
+            let mid_x = (p_from.x + p_to.x) * 0.5;
+            let pts = vec![
+                p_from,
+                egui::pos2(mid_x - 7.0, p_from.y),
+                egui::pos2(mid_x + 7.0, p_to.y),
+                p_to,
+            ];
+            clip.add(egui::Shape::line(pts, egui::Stroke::new(1.7_f32, t.brand_accent)));
+            clip.circle_filled(egui::pos2(mid_x, p_from.y), 2.3, t.brand_accent);
+        }
+        WireStyle::TwinStrand => {
+            for dy in [-2.0_f32, 2.0_f32] {
+                clip.line_segment(
+                    [
+                        egui::pos2(p_from.x, p_from.y + dy),
+                        egui::pos2(p_to.x, p_to.y + dy),
+                    ],
+                    egui::Stroke::new(1.25_f32, t.brand_accent),
+                );
+            }
+        }
+        WireStyle::BezierGlow => {
+            clip.line_segment(
+                [p_from, p_to],
+                egui::Stroke::new(3.8_f32, t.brand_accent.linear_multiply(0.2)),
+            );
+            clip.line_segment([p_from, p_to], egui::Stroke::new(1.7_f32, t.brand_accent));
+        }
+    }
+
+    for (nr, acc) in [(n1, t.brand_accent), (n2, t.purple)] {
+        match t.card_style {
+            CardStyle::ChamferedTech => {
+                clip.add(egui::Shape::convex_polygon(
+                    chamfered_rect_points(nr, 5.0),
+                    t.card_bg,
+                    egui::Stroke::new(1.2_f32, acc),
+                ));
+            }
+            CardStyle::NeonBloom => {
+                clip.rect_stroke(
+                    nr.expand(2.0),
+                    6.0,
+                    egui::Stroke::new(2.0_f32, acc.linear_multiply(0.32)),
+                );
+                clip.rect(nr, 5.0, t.card_bg, egui::Stroke::new(1.2_f32, acc));
+            }
+            CardStyle::ExecutiveSpine => {
+                clip.rect(nr, 5.0, t.card_bg, egui::Stroke::new(1.1_f32, t.card_border));
+                let sp = egui::Rect::from_min_size(
+                    egui::pos2(nr.min.x + 1.0, nr.min.y + 3.0),
+                    egui::vec2(3.0, nr.height() - 6.0),
+                );
+                clip.rect_filled(sp, 1.5, acc);
+            }
+            CardStyle::SwissEditorial => {
+                clip.rect(nr, 2.5, t.card_bg, egui::Stroke::new(1.1_f32, acc));
+            }
+            CardStyle::Glassmorphic => {
+                clip.rect(nr, 5.5, t.card_bg, egui::Stroke::new(1.15_f32, acc));
+            }
+        }
+        let hdr = egui::Rect::from_min_size(nr.min + egui::vec2(6.0, 5.0), egui::vec2(nr.width() - 12.0, 5.0));
+        clip.rect_filled(hdr, 2.0, acc.linear_multiply(0.45));
+        let line1 = egui::Rect::from_min_size(nr.min + egui::vec2(6.0, 15.0), egui::vec2(nr.width() * 0.65, 3.5));
+        clip.rect_filled(line1, 1.5, t.text_muted.linear_multiply(0.55));
+        let bar = egui::Rect::from_min_size(nr.min + egui::vec2(6.0, 23.0), egui::vec2(nr.width() * 0.48, 3.5));
+        clip.rect_filled(bar, 1.5, t.positive);
+    }
+}
+
+fn draw_hex_outline(painter: &egui::Painter, center: egui::Pos2, r: f32, stroke: egui::Stroke) {
+    let mut pts = Vec::with_capacity(7);
+    for i in 0..=6 {
+        let angle = (i % 6) as f32 * std::f32::consts::FRAC_PI_3;
+        pts.push(egui::pos2(
+            center.x + r * angle.cos(),
+            center.y + r * angle.sin(),
+        ));
+    }
+    painter.add(egui::Shape::line(pts, stroke));
+}
+
 fn draw_canvas_grid(
     painter: &egui::Painter,
     rect: egui::Rect,
@@ -2532,14 +3186,18 @@ fn draw_canvas_grid(
                     if y < rect.min.y || y > rect.max.y {
                         continue;
                     }
-                    let is_major = ix.rem_euclid(major_every) == 0 && iy.rem_euclid(major_every) == 0;
-                    let r = if is_major { 1.7 } else { 1.05 };
-                    let c = if is_major {
-                        theme.grid_major
+                    let is_major =
+                        ix.rem_euclid(major_every) == 0 && iy.rem_euclid(major_every) == 0;
+                    if is_major {
+                        painter.circle_stroke(
+                            egui::pos2(x, y),
+                            3.1,
+                            egui::Stroke::new(0.85_f32, theme.grid_major),
+                        );
+                        painter.circle_filled(egui::pos2(x, y), 1.45, theme.brand_accent.linear_multiply(0.55));
                     } else {
-                        theme.grid_minor
-                    };
-                    painter.circle_filled(egui::pos2(x, y), r, c);
+                        painter.circle_filled(egui::pos2(x, y), 1.05, theme.grid_minor);
+                    }
                 }
             }
         }
@@ -2588,10 +3246,11 @@ fn draw_canvas_grid(
                     if y < rect.min.y || y > rect.max.y {
                         continue;
                     }
-                    let is_major = ix.rem_euclid(major_every) == 0 && iy.rem_euclid(major_every) == 0;
+                    let is_major =
+                        ix.rem_euclid(major_every) == 0 && iy.rem_euclid(major_every) == 0;
                     if is_major {
-                        let arm = 3.5;
-                        let st = egui::Stroke::new(1.1_f32, theme.grid_major);
+                        let arm = 4.2;
+                        let st = egui::Stroke::new(1.15_f32, theme.grid_major);
                         painter.line_segment([egui::pos2(x - arm, y), egui::pos2(x + arm, y)], st);
                         painter.line_segment([egui::pos2(x, y - arm), egui::pos2(x, y + arm)], st);
                     } else {
@@ -2599,6 +3258,144 @@ fn draw_canvas_grid(
                     }
                 }
             }
+        }
+        GridStyle::HexMatrix => {
+            let hex_r = (30.0 * zoom).max(16.0);
+            let dx_step = 1.5 * hex_r;
+            let dy_step = 1.732_050_8 * hex_r;
+            let c_start = ((-pan.x) / dx_step).floor() as i32 - 1;
+            let r_start = ((-pan.y) / dy_step).floor() as i32 - 1;
+            let c_cnt = (rect.width() / dx_step).ceil() as i32 + 3;
+            let r_cnt = (rect.height() / dy_step).ceil() as i32 + 3;
+            let st = egui::Stroke::new(0.95_f32, theme.grid_minor);
+            let major_st = egui::Stroke::new(1.05_f32, theme.grid_major);
+
+            for dc in 0..c_cnt {
+                let ic = c_start + dc;
+                let x = rect.min.x + pan.x + (ic as f32) * dx_step;
+                let y_shift = if ic.rem_euclid(2) == 1 {
+                    dy_step * 0.5
+                } else {
+                    0.0
+                };
+                for dr in 0..r_cnt {
+                    let ir = r_start + dr;
+                    let y = rect.min.y + pan.y + (ir as f32) * dy_step + y_shift;
+                    let is_accent = ic.rem_euclid(4) == 0 && ir.rem_euclid(4) == 0;
+                    draw_hex_outline(
+                        painter,
+                        egui::pos2(x, y),
+                        hex_r,
+                        if is_accent { major_st } else { st },
+                    );
+                }
+            }
+        }
+        GridStyle::Isometric => {
+            let iso_step = (42.0 * zoom).max(22.0);
+            let h = rect.height();
+            let shear = h * 0.577_35;
+            let span = rect.width() + shear * 2.0;
+            let k_start = (((-pan.x - shear) / iso_step).floor() as i32) - 2;
+            let k_cnt = (span / iso_step).ceil() as i32 + 4;
+
+            for dk in 0..k_cnt {
+                let ik = k_start + dk;
+                let x0 = rect.min.x + (pan.x.rem_euclid(iso_step)) + (ik as f32) * iso_step;
+                let st = if ik.rem_euclid(4) == 0 {
+                    egui::Stroke::new(1.05_f32, theme.grid_major)
+                } else {
+                    egui::Stroke::new(0.85_f32, theme.grid_minor)
+                };
+                painter.line_segment(
+                    [egui::pos2(x0, rect.min.y), egui::pos2(x0 + shear, rect.max.y)],
+                    st,
+                );
+                painter.line_segment(
+                    [egui::pos2(x0 + shear, rect.min.y), egui::pos2(x0, rect.max.y)],
+                    st,
+                );
+            }
+        }
+        GridStyle::RadarRings => {
+            let world_center = egui::pos2(
+                rect.min.x + pan.x + 730.0 * zoom,
+                rect.min.y + pan.y + 275.0 * zoom,
+            );
+            let ring_step = (95.0 * zoom).max(45.0);
+            for i in 1..=14 {
+                let rad = i as f32 * ring_step;
+                let st = if i % 3 == 0 {
+                    egui::Stroke::new(1.15_f32, theme.grid_major)
+                } else {
+                    egui::Stroke::new(0.85_f32, theme.grid_minor)
+                };
+                painter.circle_stroke(world_center, rad, st);
+            }
+            for deg in [0.0_f32, 30.0, 60.0, 90.0, 120.0, 150.0] {
+                let a = deg.to_radians();
+                let dir = egui::vec2(a.cos(), a.sin()) * 2200.0;
+                painter.line_segment(
+                    [world_center - dir, world_center + dir],
+                    egui::Stroke::new(0.85_f32, theme.grid_minor),
+                );
+            }
+        }
+        GridStyle::CircuitBoard => {
+            let pcb_step = (48.0 * zoom).max(24.0);
+            let sx = ((-pan.x) / pcb_step).floor() as i32;
+            let sy = ((-pan.y) / pcb_step).floor() as i32;
+            let cx = (rect.width() / pcb_step).ceil() as i32 + 2;
+            let cy = (rect.height() / pcb_step).ceil() as i32 + 2;
+            let trace_st = egui::Stroke::new(1.0_f32, theme.grid_minor);
+            let pad_st = egui::Stroke::new(1.1_f32, theme.grid_major);
+
+            for dx in 0..cx {
+                let ix = sx + dx;
+                let x = rect.min.x + pan.x + (ix as f32) * pcb_step;
+                for dy in 0..cy {
+                    let iy = sy + dy;
+                    let y = rect.min.y + pan.y + (iy as f32) * pcb_step;
+                    let p = egui::pos2(x, y);
+                    if (ix + iy).rem_euclid(3) == 0 {
+                        let jog = 11.0 * zoom;
+                        let p2 = egui::pos2(x + jog, y + jog);
+                        let p3 = egui::pos2(x + jog * 2.1, y + jog);
+                        painter.line_segment([p, p2], trace_st);
+                        painter.line_segment([p2, p3], trace_st);
+                        painter.circle_stroke(p, 2.2, pad_st);
+                        painter.circle_filled(p3, 1.5, theme.grid_major);
+                    } else {
+                        painter.circle_filled(p, 0.95, theme.grid_minor);
+                    }
+                }
+            }
+        }
+        GridStyle::EditorialClean => {
+            // Subtle spacious architectural crop ticks + outer editorial frame corners
+            let wide_step = (60.0 * zoom).max(30.0);
+            let sx = ((-pan.x) / wide_step).floor() as i32;
+            let sy = ((-pan.y) / wide_step).floor() as i32;
+            let cx = (rect.width() / wide_step).ceil() as i32 + 2;
+            let cy = (rect.height() / wide_step).ceil() as i32 + 2;
+            let st = egui::Stroke::new(0.95_f32, theme.grid_minor);
+
+            for dx in 0..cx {
+                let ix = sx + dx;
+                let x = rect.min.x + pan.x + (ix as f32) * wide_step;
+                for dy in 0..cy {
+                    let iy = sy + dy;
+                    let y = rect.min.y + pan.y + (iy as f32) * wide_step;
+                    painter.line_segment([egui::pos2(x - 2.2, y), egui::pos2(x + 2.2, y)], st);
+                    painter.line_segment([egui::pos2(x, y - 2.2), egui::pos2(x, y + 2.2)], st);
+                }
+            }
+            draw_corner_brackets(
+                painter,
+                rect.shrink(14.0),
+                18.0,
+                egui::Stroke::new(1.3_f32, theme.grid_major),
+            );
         }
     }
 }
@@ -2615,6 +3412,11 @@ fn draw_bezier_wire(
     pulse_t: Option<f32>,
     theme: &CanvasTheme,
 ) {
+    if !dashed && theme.wire_style == WireStyle::MetroChamfer {
+        draw_metro_chamfer_wire(painter, from, to, color, label, zoom, pulse_t, theme);
+        return;
+    }
+
     let dx = ((to.x - from.x).abs() * 0.45).max(45.0 * zoom);
     let c1 = egui::pos2(from.x + dx, from.y);
     let c2 = egui::pos2(to.x - dx, to.y);
@@ -2631,6 +3433,121 @@ fn draw_bezier_wire(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn draw_metro_chamfer_wire(
+    painter: &egui::Painter,
+    from: egui::Pos2,
+    to: egui::Pos2,
+    color: egui::Color32,
+    label: &str,
+    zoom: f32,
+    pulse_t: Option<f32>,
+    theme: &CanvasTheme,
+) {
+    let mid_x = (from.x + to.x) * 0.5;
+    let dy = to.y - from.y;
+    let chamfer = (dy.abs() * 0.35).min(((to.x - from.x).abs() * 0.25).max(8.0 * zoom));
+    let sign_x = if to.x >= from.x { 1.0 } else { -1.0 };
+
+    let p1 = egui::pos2(mid_x - chamfer * sign_x, from.y);
+    let p2 = egui::pos2(mid_x + chamfer * sign_x, to.y);
+    let pts = vec![from, p1, p2, to];
+
+    let glow = egui::Stroke::new((4.8 * zoom).max(2.0), color.linear_multiply(0.16));
+    painter.add(egui::Shape::line(pts.clone(), glow));
+    painter.add(egui::Shape::line(
+        pts.clone(),
+        egui::Stroke::new((2.1 * zoom).max(1.1), color),
+    ));
+
+    // Metro junction solder nodes at bend points
+    if dy.abs() > 4.0 {
+        painter.circle_filled(p1, 2.4 * zoom, color);
+        painter.circle_filled(p2, 2.4 * zoom, color);
+    }
+
+    if let Some(t) = pulse_t {
+        let pulse_pos = sample_polyline(&pts, t.clamp(0.0, 1.0));
+        painter.circle_filled(
+            pulse_pos,
+            8.0 * zoom,
+            theme.brand_accent.linear_multiply(0.35),
+        );
+        painter.circle_filled(pulse_pos, 4.2 * zoom, theme.brand_accent);
+    }
+
+    draw_wire_arrowhead_and_pill(painter, p2, to, sample_polyline(&pts, 0.5), color, label, zoom, theme);
+}
+
+fn sample_polyline(pts: &[egui::Pos2], t: f32) -> egui::Pos2 {
+    if pts.len() < 2 {
+        return pts.first().copied().unwrap_or(egui::Pos2::ZERO);
+    }
+    let lengths: Vec<f32> = pts.windows(2).map(|w| w[0].distance(w[1])).collect();
+    let total: f32 = lengths.iter().sum();
+    if total <= f32::EPSILON {
+        return pts[0];
+    }
+    let mut target = total * t;
+    for (w, &seg_len) in pts.windows(2).zip(&lengths) {
+        if target <= seg_len {
+            let local_t = if seg_len > 0.0 { target / seg_len } else { 0.0 };
+            return w[0].lerp(w[1], local_t);
+        }
+        target -= seg_len;
+    }
+    *pts.last().unwrap()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_wire_arrowhead_and_pill(
+    painter: &egui::Painter,
+    prev: egui::Pos2,
+    tip: egui::Pos2,
+    mid: egui::Pos2,
+    color: egui::Color32,
+    label: &str,
+    zoom: f32,
+    theme: &CanvasTheme,
+) {
+    let delta = tip - prev;
+    let dir = if delta.length_sq() > 0.001 {
+        delta.normalized()
+    } else {
+        egui::vec2(1.0, 0.0)
+    };
+    let perp = egui::vec2(-dir.y, dir.x);
+    let arrow_len = 8.4 * zoom;
+    let arrow_w = 4.7 * zoom;
+    let left = tip - dir * arrow_len + perp * arrow_w;
+    let right = tip - dir * arrow_len - perp * arrow_w;
+    painter.add(egui::Shape::convex_polygon(
+        vec![tip, left, right],
+        color,
+        egui::Stroke::NONE,
+    ));
+
+    if !label.is_empty() {
+        let font = egui::FontId::proportional((10.5 * zoom).max(8.0));
+        let galley = painter.layout_no_wrap(label.to_string(), font, theme.text_primary);
+        let pill_rect = egui::Rect::from_center_size(
+            mid,
+            galley.size() + egui::vec2(11.5 * zoom, 4.8 * zoom),
+        );
+        painter.rect(
+            pill_rect,
+            4.8 * zoom,
+            theme.pill_bg,
+            egui::Stroke::new(1.0_f32, color.linear_multiply(0.74)),
+        );
+        painter.galley(
+            pill_rect.min + egui::vec2(5.7 * zoom, 2.3 * zoom),
+            galley,
+            theme.text_primary,
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn draw_bezier_points(
     painter: &egui::Painter,
     pts: [egui::Pos2; 4],
@@ -2641,74 +3558,74 @@ fn draw_bezier_points(
     pulse_t: Option<f32>,
     theme: &CanvasTheme,
 ) {
-    let segments = 26;
+    let segments = 28;
     let mut curve_pts = Vec::with_capacity(segments + 1);
     for i in 0..=segments {
         let t = i as f32 / segments as f32;
         curve_pts.push(eval_cubic_bezier(pts, t));
     }
 
-    // Subtle soft glow under active solid wires
-    if !dashed {
-        let glow_stroke = egui::Stroke::new((4.8 * zoom).max(2.0), color.linear_multiply(0.16));
+    if !dashed && theme.wire_style == WireStyle::TwinStrand {
+        let glow_stroke = egui::Stroke::new((6.0 * zoom).max(2.5), color.linear_multiply(0.14));
         painter.add(egui::Shape::line(curve_pts.clone(), glow_stroke));
-    }
 
-    let stroke = egui::Stroke::new((2.05 * zoom).max(1.0), color);
-    if dashed {
-        for pair in curve_pts.chunks(2) {
-            if pair.len() == 2 {
-                painter.line_segment([pair[0], pair[1]], stroke);
-            }
+        let offset = (2.1 * zoom).max(1.2);
+        let mut strand_a = Vec::with_capacity(curve_pts.len());
+        let mut strand_b = Vec::with_capacity(curve_pts.len());
+        for i in 0..curve_pts.len() {
+            let p_prev = curve_pts[i.saturating_sub(1)];
+            let p_next = curve_pts[(i + 1).min(curve_pts.len() - 1)];
+            let tang = (p_next - p_prev).normalized();
+            let norm = egui::vec2(-tang.y, tang.x) * offset;
+            strand_a.push(curve_pts[i] + norm);
+            strand_b.push(curve_pts[i] - norm);
         }
+        let strand_stroke = egui::Stroke::new((1.45 * zoom).max(0.9), color);
+        painter.add(egui::Shape::line(strand_a, strand_stroke));
+        painter.add(egui::Shape::line(
+            strand_b,
+            egui::Stroke::new((1.25 * zoom).max(0.85), color.linear_multiply(0.75)),
+        ));
     } else {
-        painter.add(egui::Shape::line(curve_pts.clone(), stroke));
+        // Subtle soft glow under active solid wires
+        if !dashed {
+            let glow_stroke =
+                egui::Stroke::new((5.2 * zoom).max(2.0), color.linear_multiply(0.17));
+            painter.add(egui::Shape::line(curve_pts.clone(), glow_stroke));
+        }
+
+        let stroke = egui::Stroke::new((2.1 * zoom).max(1.0), color);
+        if dashed {
+            for pair in curve_pts.chunks(2) {
+                if pair.len() == 2 {
+                    painter.line_segment([pair[0], pair[1]], stroke);
+                }
+            }
+        } else {
+            painter.add(egui::Shape::line(curve_pts.clone(), stroke));
+        }
     }
 
     if let Some(t) = pulse_t {
         let pulse_pos = eval_cubic_bezier(pts, t.clamp(0.0, 1.0));
         painter.circle_filled(
             pulse_pos,
-            8.0 * zoom,
-            theme.brand_accent.linear_multiply(0.35),
+            8.2 * zoom,
+            theme.brand_accent.linear_multiply(0.36),
         );
-        painter.circle_filled(pulse_pos, 4.2 * zoom, theme.brand_accent);
+        painter.circle_filled(pulse_pos, 4.3 * zoom, theme.brand_accent);
     }
 
-    let tip = pts[3];
-    let prev = curve_pts[segments - 1];
-    let dir = (tip - prev).normalized();
-    let perp = egui::vec2(-dir.y, dir.x);
-    let arrow_len = 8.2 * zoom;
-    let arrow_w = 4.6 * zoom;
-    let left = tip - dir * arrow_len + perp * arrow_w;
-    let right = tip - dir * arrow_len - perp * arrow_w;
-    painter.add(egui::Shape::convex_polygon(
-        vec![tip, left, right],
+    draw_wire_arrowhead_and_pill(
+        painter,
+        curve_pts[segments - 1],
+        pts[3],
+        eval_cubic_bezier(pts, 0.5),
         color,
-        egui::Stroke::NONE,
-    ));
-
-    if !label.is_empty() {
-        let mid = eval_cubic_bezier(pts, 0.5);
-        let font = egui::FontId::proportional((10.5 * zoom).max(8.0));
-        let galley = painter.layout_no_wrap(label.to_string(), font, theme.text_primary);
-        let pill_rect = egui::Rect::from_center_size(
-            mid,
-            galley.size() + egui::vec2(11.0 * zoom, 4.5 * zoom),
-        );
-        painter.rect(
-            pill_rect,
-            4.5 * zoom,
-            theme.pill_bg,
-            egui::Stroke::new(1.0_f32, color.linear_multiply(0.72)),
-        );
-        painter.galley(
-            pill_rect.min + egui::vec2(5.5 * zoom, 2.2 * zoom),
-            galley,
-            theme.text_primary,
-        );
-    }
+        label,
+        zoom,
+        theme,
+    );
 }
 
 fn eval_cubic_bezier(p: [egui::Pos2; 4], t: f32) -> egui::Pos2 {
@@ -2724,28 +3641,39 @@ fn eval_cubic_bezier(p: [egui::Pos2; 4], t: f32) -> egui::Pos2 {
     v.to_pos2()
 }
 
-/// Loads clean Windows UI fonts supporting INR symbol (₹) and crisp UI typography.
-fn setup_system_fonts(ctx: &egui::Context) {
-    let candidates = [
-        r"C:\Windows\Fonts\segoeui.ttf",
-        r"C:\Windows\Fonts\arial.ttf",
-        r"C:\Windows\Fonts\malgun.ttf",
-    ];
+fn load_brand_icon_texture(ctx: &egui::Context) -> egui::TextureHandle {
+    const ICON_RGBA: &[u8] = include_bytes!("../assets/window_icon_128.rgba");
+    let image = egui::ColorImage::from_rgba_unmultiplied([128, 128], ICON_RGBA);
+    ctx.load_texture("moirai_brand_icon", image, egui::TextureOptions::LINEAR)
+}
 
-    for path in candidates {
+/// Loads clean Windows UI fonts supporting INR symbol (₹), crisp Western typography, and Korean glyphs.
+fn setup_system_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+    let mut loaded_any = false;
+
+    for (key, path, insert_front) in [
+        ("system_ui_font", r"C:\Windows\Fonts\segoeui.ttf", true),
+        ("korean_ui_font", r"C:\Windows\Fonts\malgun.ttf", false),
+    ] {
         if let Ok(bytes) = std::fs::read(path) {
-            let mut fonts = egui::FontDefinitions::default();
-            fonts.font_data.insert(
-                "system_ui_font".to_owned(),
-                egui::FontData::from_owned(bytes).into(),
-            );
             fonts
+                .font_data
+                .insert(key.to_owned(), egui::FontData::from_owned(bytes).into());
+            let fam = fonts
                 .families
                 .entry(egui::FontFamily::Proportional)
-                .or_default()
-                .insert(0, "system_ui_font".to_owned());
-            ctx.set_fonts(fonts);
-            break;
+                .or_default();
+            if insert_front {
+                fam.insert(0, key.to_owned());
+            } else {
+                fam.push(key.to_owned());
+            }
+            loaded_any = true;
         }
+    }
+
+    if loaded_any {
+        ctx.set_fonts(fonts);
     }
 }

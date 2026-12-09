@@ -231,16 +231,20 @@ pub fn run_portfolio(
         }
     }
 
+    const VIRTUAL_CAPITAL_INR: f32 = 1_000_000.0;
+
     let mut allocations: Vec<PortfolioAllocation> = NSE_ASSETS
         .iter()
         .enumerate()
         .map(|(i, a)| {
             let q = quote_map.get(a.ticker).copied();
+            let weight_pct = (weights[i] * 10.0).round() / 10.0;
             PortfolioAllocation {
                 asset_name: a.name.to_string(),
                 ticker: a.ticker.to_string(),
                 sector: a.sector.to_string(),
-                weight_pct: (weights[i] * 10.0).round() / 10.0,
+                weight_pct,
+                allocated_inr: (VIRTUAL_CAPITAL_INR * (weight_pct / 100.0)).round(),
                 est_max_drawdown_pct: asset_dds[i],
                 last_price_inr: q.map(|x| x.last_price_inr),
                 month_return_pct: q.map(|x| x.month_return_pct),
@@ -250,11 +254,13 @@ pub fn run_portfolio(
         .collect();
 
     if excess_pool > 0.01 {
+        let cash_weight_pct = (excess_pool * 10.0).round() / 10.0;
         allocations.push(PortfolioAllocation {
             asset_name: "Unallocated INR Cash Reserve".to_string(),
             ticker: "INR-CASH".to_string(),
             sector: "Cash Reserve".to_string(),
-            weight_pct: (excess_pool * 10.0).round() / 10.0,
+            weight_pct: cash_weight_pct,
+            allocated_inr: (VIRTUAL_CAPITAL_INR * (cash_weight_pct / 100.0)).round(),
             est_max_drawdown_pct: 0.0,
             last_price_inr: None,
             month_return_pct: Some(0.0),
@@ -332,6 +338,7 @@ pub fn run_portfolio(
     let disclaimer = "DISCLAIMER: This output is a simulated NSE portfolio generated strictly for educational, personal, and PromptWaves hackathon research purposes. It does NOT constitute SEBI-registered investment advice or guarantee returns. Market data (yfinance / Upstox) is used in accordance with each provider's non-commercial personal-use terms.".to_string();
 
     PortfolioReport {
+        virtual_capital_inr: VIRTUAL_CAPITAL_INR,
         allocations,
         portfolio_est_drawdown_pct,
         constraints_satisfied,

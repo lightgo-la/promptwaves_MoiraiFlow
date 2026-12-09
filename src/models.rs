@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub enum FeedSourceType {
+    ExchangeFiling,
     VerifiedNews,
     MacroReport,
     SocialFeed,
@@ -11,6 +12,7 @@ pub enum FeedSourceType {
 impl FeedSourceType {
     pub fn label(&self) -> &'static str {
         match self {
+            Self::ExchangeFiling => "NSE Corporate Filing",
             Self::VerifiedNews => "Verified News",
             Self::MacroReport => "Macro Report",
             Self::SocialFeed => "Social Feed",
@@ -89,6 +91,8 @@ pub struct SentinelReport {
     pub total_received: usize,
     pub passed_passages: Vec<SanitizedPassage>,
     pub quarantined: Vec<QuarantinedItem>,
+    /// Net sentiment index across verified passages (-1.0 ..= +1.0).
+    pub sentiment_index: f32,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -160,6 +164,7 @@ pub struct VerifiedClaimRecord {
     pub claim: DebateClaim,
     pub status: VerificationStatus,
     pub note: String,
+    pub cited_excerpt: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -192,6 +197,8 @@ pub struct JudgeReport {
     pub calibrated_bull_prob: f32,
     /// Expected Brier Score benchmark under calibration (lower is sharper, max 0.25 at p = 0.5).
     pub expected_brier_score: f32,
+    /// Explicit time-horizon benchmark forecast commitment required by PromptWaves ("Signal in the Noise").
+    pub forecast_statement: String,
     pub discarded_count: usize,
 }
 
@@ -218,6 +225,7 @@ pub struct PortfolioAllocation {
     pub ticker: String,
     pub sector: String,
     pub weight_pct: f32,
+    pub allocated_inr: f32,
     pub est_max_drawdown_pct: f32,
     pub last_price_inr: Option<f32>,
     pub month_return_pct: Option<f32>,
@@ -226,6 +234,7 @@ pub struct PortfolioAllocation {
 
 #[derive(Debug, Clone)]
 pub struct PortfolioReport {
+    pub virtual_capital_inr: f32,
     pub allocations: Vec<PortfolioAllocation>,
     pub portfolio_est_drawdown_pct: f32,
     pub constraints_satisfied: bool,
@@ -254,7 +263,7 @@ impl AiProvider {
     pub fn label(&self) -> &'static str {
         match self {
             Self::BuiltInRuleEngine => "Built-in Rule Engine (Offline / No API Key)",
-            Self::OpenAICompatible => "OpenAI-Compatible API (OpenAI / Groq / Ollama)",
+            Self::OpenAICompatible => "OpenAI-Compatible API (OpenAI / Groq / xAI / Ollama)",
             Self::Gemini => "Google Gemini API",
             Self::Anthropic => "Anthropic Claude API",
         }
@@ -272,9 +281,9 @@ impl AiProvider {
     pub fn default_model(&self) -> &'static str {
         match self {
             Self::BuiltInRuleEngine => "rule-engine-v1",
-            Self::OpenAICompatible => "gpt-4o-mini",
-            Self::Gemini => "gemini-2.5-flash",
-            Self::Anthropic => "claude-3-5-sonnet-latest",
+            Self::OpenAICompatible => "gpt-5.4",
+            Self::Gemini => "gemini-4-carbon",
+            Self::Anthropic => "claude-sonnet-5-5",
         }
     }
 }

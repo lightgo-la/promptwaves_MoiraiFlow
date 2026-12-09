@@ -69,27 +69,45 @@ pub fn preset_models_for_provider(provider: AiProvider) -> Vec<String> {
     let list: &[&str] = match provider {
         AiProvider::BuiltInRuleEngine => &["rule-engine-v1"],
         AiProvider::OpenAICompatible => &[
-            "gpt-4o-mini",
-            "gpt-4o",
-            "gpt-4.1-mini",
+            "gpt-5.4",
+            "gpt-5.4-mini",
+            "gpt-5.4-nano",
+            "gpt-5.2",
+            "gpt-5.2-pro",
+            "gpt-5",
+            "gpt-5-mini",
+            "gpt-5-nano",
             "gpt-4.1",
-            "o3-mini",
+            "gpt-4.1-mini",
+            "openai/gpt-oss-120b",
+            "openai/gpt-oss-20b",
+            "qwen/qwen3.8-27b",
+            "deepseek-r1-distill-llama-70b",
             "llama-3.3-70b-versatile",
-            "qwen2.5:7b",
+            "qwen3.8:27b",
         ],
         AiProvider::Gemini => &[
-            "gemini-2.5-flash",
+            "gemini-4-carbon",
+            "gemini-4-neon",
+            "gemini-4-hydrogen",
+            "gemini-4-argon",
+            "gemini-3.8-flash",
+            "gemini-3.5-flash-lite",
+            "gemini-3.1-pro-preview",
+            "gemini-3-flash-preview",
             "gemini-2.5-pro",
-            "gemini-2.0-flash",
-            "gemini-1.5-pro",
-            "gemini-1.5-flash",
+            "gemini-2.5-flash",
         ],
         AiProvider::Anthropic => &[
-            "claude-sonnet-4-20250514",
-            "claude-3-7-sonnet-latest",
-            "claude-3-5-sonnet-latest",
-            "claude-3-5-haiku-latest",
-            "claude-3-opus-latest",
+            "claude-sonnet-5-5",
+            "claude-opus-5-5",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
+            "claude-sonnet-5",
+            "claude-opus-5",
+            "claude-sonnet-4-6",
+            "claude-opus-4-6",
+            "claude-haiku-4-5",
         ],
     };
     list.iter().map(|s| (*s).to_string()).collect()
@@ -424,14 +442,17 @@ fn parse_openai_models_json(val: &Value) -> Vec<String> {
 
     let non_chat_markers = [
         "whisper",
-        "tts-",
+        "tts",
         "dall-e",
+        "gpt-image",
+        "sora",
         "embedding",
         "moderation",
         "babbage-002",
         "davinci-002",
         "audio-preview",
         "realtime-preview",
+        "transcribe",
     ];
     let filtered: Vec<String> = raw_ids
         .iter()
@@ -443,7 +464,20 @@ fn parse_openai_models_json(val: &Value) -> Vec<String> {
         .collect();
 
     let mut result = if filtered.is_empty() { raw_ids } else { filtered };
-    result.sort();
+    result.sort_by(|a, b| {
+        let rank = |s: &str| -> u8 {
+            if s.starts_with("gpt-5.4") {
+                0
+            } else if s.starts_with("gpt-5") {
+                1
+            } else if s.starts_with("gpt-4.1") {
+                2
+            } else {
+                3
+            }
+        };
+        rank(a).cmp(&rank(b)).then_with(|| a.cmp(b))
+    });
     result.dedup();
     result
 }
@@ -466,7 +500,8 @@ fn parse_gemini_models_json(val: &Value) -> Vec<String> {
             if let Some(name) = item["name"].as_str() {
                 let clean = name.trim().trim_start_matches("models/").to_string();
                 let lower = clean.to_lowercase();
-                if !lower.contains("embedding") && !lower.contains("aqa") {
+                let blocked = ["embedding", "aqa", "imagen", "veo", "lyria", "tts"];
+                if !blocked.iter().any(|b| lower.contains(b)) {
                     models.push(clean);
                 }
             }
@@ -474,14 +509,16 @@ fn parse_gemini_models_json(val: &Value) -> Vec<String> {
     }
     models.sort_by(|a, b| {
         let rank = |s: &str| -> u8 {
-            if s.starts_with("gemini-2.5") {
+            if s.starts_with("gemini-4") {
                 0
-            } else if s.starts_with("gemini-2.0") {
+            } else if s.starts_with("gemini-3") {
                 1
-            } else if s.starts_with("gemini-1.5") {
+            } else if s.starts_with("gemini-2.5") {
                 2
-            } else {
+            } else if s.starts_with("gemini-2.0") {
                 3
+            } else {
+                4
             }
         };
         rank(a).cmp(&rank(b)).then_with(|| a.cmp(b))
@@ -499,6 +536,18 @@ fn parse_anthropic_models_json(val: &Value) -> Vec<String> {
             }
         }
     }
+    models.sort_by(|a, b| {
+        let rank = |s: &str| -> u8 {
+            if s.contains("-5-5") || s.contains("-5-2") || s.ends_with("-5") {
+                0
+            } else if s.contains("-4-") {
+                1
+            } else {
+                2
+            }
+        };
+        rank(a).cmp(&rank(b)).then_with(|| a.cmp(b))
+    });
     models.dedup();
     models
 }
@@ -598,19 +647,54 @@ fn call_llm(
         AiProvider::BuiltInRuleEngine => Err("Built-in Rule Engine mode is selected.".to_string()),
         AiProvider::OpenAICompatible => {
             let endpoint = normalize_openai_url(base_url);
-            let body = json!({
-                "model": config.model.trim(),
-                "temperature": config.temperature,
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt}
-                ]
-            });
-            let mut req = agent.post(&endpoint).set("Content-Type", "application/json");
-            if !api_key.is_empty() {
-                req = req.set("Authorization", &format!("Bearer {}", api_key));
-            }
-            let resp: Value = send_json_request(req, body)?;
+            let model_id = config.model.trim();
+            let lower_model = model_id.to_lowercase();
+            let omit_temp = lower_model.starts_with("o1")
+                || lower_model.starts_with("o3")
+                || lower_model.starts_with("o4")
+                || lower_model.contains("thinking")
+                || lower_model.ends_with("-pro");
+
+            let build_req = || {
+                let mut r = agent.post(&endpoint).set("Content-Type", "application/json");
+                if !api_key.is_empty() {
+                    r = r.set("Authorization", &format!("Bearer {}", api_key));
+                }
+                r
+            };
+
+            let messages = json!([
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt}
+            ]);
+
+            let primary_body = if omit_temp {
+                json!({
+                    "model": model_id,
+                    "messages": messages,
+                })
+            } else {
+                json!({
+                    "model": model_id,
+                    "temperature": config.temperature,
+                    "messages": messages,
+                })
+            };
+
+            let resp: Value = match send_json_request(build_req(), primary_body) {
+                Ok(v) => v,
+                Err(err) if !omit_temp && err.to_lowercase().contains("temperature") => {
+                    let fallback_body = json!({
+                        "model": model_id,
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": user_prompt}
+                        ],
+                    });
+                    send_json_request(build_req(), fallback_body)?
+                }
+                Err(err) => return Err(err),
+            };
             resp["choices"][0]["message"]["content"]
                 .as_str()
                 .map(ToString::to_string)
@@ -655,7 +739,7 @@ fn call_llm(
             let endpoint = normalize_anthropic_url(base_url);
             let body = json!({
                 "model": config.model.trim(),
-                "max_tokens": 1600,
+                "max_tokens": 2048,
                 "temperature": config.temperature,
                 "system": system_prompt,
                 "messages": [
@@ -668,8 +752,9 @@ fn call_llm(
                 .set("x-api-key", &api_key)
                 .set("anthropic-version", "2023-06-01");
             let resp: Value = send_json_request(req, body)?;
-            resp["content"][0]["text"]
-                .as_str()
+            resp["content"]
+                .as_array()
+                .and_then(|blocks| blocks.iter().find_map(|b| b["text"].as_str()))
                 .map(ToString::to_string)
                 .ok_or_else(|| format!("Unexpected Anthropic response format: {}", resp))
         }
@@ -722,7 +807,13 @@ mod tests {
         cfg.apply_provider_defaults(AiProvider::Gemini);
         assert!(cfg.is_external_enabled());
         assert!(cfg.base_url.contains("generativelanguage.googleapis.com"));
-        assert_eq!(cfg.model, "gemini-2.5-flash");
+        assert_eq!(cfg.model, "gemini-4-carbon");
+
+        cfg.apply_provider_defaults(AiProvider::OpenAICompatible);
+        assert_eq!(cfg.model, "gpt-5.4");
+
+        cfg.apply_provider_defaults(AiProvider::Anthropic);
+        assert_eq!(cfg.model, "claude-sonnet-5-5");
     }
 
     #[test]
@@ -787,37 +878,40 @@ mod tests {
 
         let openai_sample = json!({
             "data": [
-                {"id": "gpt-4o-mini"},
+                {"id": "gpt-4.1-mini"},
                 {"id": "text-embedding-3-small"},
-                {"id": "gpt-4.1"}
+                {"id": "gpt-5.4"}
             ]
         });
         let oa_models = parse_openai_models_json(&openai_sample);
         assert_eq!(
             oa_models,
-            vec!["gpt-4.1".to_string(), "gpt-4o-mini".to_string()]
+            vec!["gpt-5.4".to_string(), "gpt-4.1-mini".to_string()]
         );
 
         let gemini_sample = json!({
             "models": [
-                {"name": "models/text-embedding-004", "supportedGenerationMethods": ["embedContent"]},
-                {"name": "models/gemini-2.0-flash", "supportedGenerationMethods": ["generateContent"]},
-                {"name": "models/gemini-2.5-flash", "supportedGenerationMethods": ["generateContent"]}
+                {"name": "models/gemini-embedding-2", "supportedGenerationMethods": ["embedContent"]},
+                {"name": "models/gemini-3.5-flash-lite", "supportedGenerationMethods": ["generateContent"]},
+                {"name": "models/gemini-4-carbon", "supportedGenerationMethods": ["generateContent"]}
             ]
         });
         let gem_models = parse_gemini_models_json(&gemini_sample);
         assert_eq!(
             gem_models,
-            vec!["gemini-2.5-flash".to_string(), "gemini-2.0-flash".to_string()]
+            vec!["gemini-4-carbon".to_string(), "gemini-3.5-flash-lite".to_string()]
         );
 
         let anthropic_sample = json!({
             "data": [
-                {"id": "claude-sonnet-4-20250514"},
-                {"id": "claude-3-5-haiku-latest"}
+                {"id": "claude-sonnet-4-6"},
+                {"id": "claude-sonnet-5-5"}
             ]
         });
         let claude_models = parse_anthropic_models_json(&anthropic_sample);
-        assert_eq!(claude_models.len(), 2);
+        assert_eq!(
+            claude_models,
+            vec!["claude-sonnet-5-5".to_string(), "claude-sonnet-4-6".to_string()]
+        );
     }
 }
