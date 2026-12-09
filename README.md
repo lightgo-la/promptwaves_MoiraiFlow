@@ -10,6 +10,7 @@ MoiraiFlow is a native Rust (`eframe` / `egui`) 2D node-canvas desktop applicati
 
 <img width="1974" height="1109" alt="MoiraFlow" src="https://github.com/user-attachments/assets/799d4ced-825d-4e3b-a3f3-ea3d7816125d" />
 
+▶️ Watch the Demo Video: https://youtu.be/JyJLfMxi218
 ---
 
 ## 1. Architecture Overview (4-Stage Anti-Manipulation Pipeline)
