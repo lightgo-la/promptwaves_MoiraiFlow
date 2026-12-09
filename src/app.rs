@@ -749,7 +749,7 @@ impl eframe::App for MoiraiFlowApp {
                                 self.set_theme(ctx, 12);
                             }
                             if ui
-                                .button("✦ Designs (20)")
+                                .button("Designs (20)")
                                 .on_hover_text("Open 20 Luxury Canvas Designs Studio Gallery")
                                 .clicked()
                             {
@@ -931,10 +931,12 @@ impl MoiraiFlowApp {
         let current_theme = *self.theme();
         let mut picked = None;
 
-        egui::Window::new("✦ Luxury Canvas Design Studio (20 Architectural Presets)")
+        egui::Window::new("Luxury Canvas Design Studio (20 Presets)")
+            .id(egui::Id::new("moirai_canvas_design_gallery"))
             .open(&mut open)
             .resizable(true)
-            .default_width(760.0)
+            .collapsible(false)
+            .default_width(776.0)
             .show(ctx, |ui| {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(
@@ -997,93 +999,95 @@ impl MoiraiFlowApp {
                                     .stroke(border)
                                     .inner_margin(egui::Margin::same(11.0))
                                     .show(ui, |ui| {
-                                        ui.set_min_width(342.0);
-                                        ui.horizontal(|ui| {
-                                            ui.label(
-                                                egui::RichText::new(t.name)
-                                                    .strong()
-                                                    .size(13.2)
-                                                    .color(t.text_primary),
-                                            );
-                                            ui.with_layout(
-                                                egui::Layout::right_to_left(egui::Align::Center),
-                                                |ui| {
-                                                    let btn_txt = if is_active {
-                                                        "✓ Active"
-                                                    } else {
-                                                        "Apply"
-                                                    };
-                                                    if ui.small_button(btn_txt).clicked() {
-                                                        picked = Some(idx);
-                                                    }
-                                                    ui.label(
-                                                        egui::RichText::new(t.category.tag())
-                                                            .small()
-                                                            .strong()
-                                                            .color(t.brand_accent),
-                                                    );
-                                                },
-                                            );
-                                        });
-
-                                        ui.label(
-                                            egui::RichText::new(t.subtitle)
-                                                .small()
-                                                .color(t.text_muted),
-                                        );
-                                        ui.add_space(4.0);
-
-                                        // Live miniature vector canvas preview (grid + 2 styled nodes + wire)
-                                        let (preview_rect, resp) = ui.allocate_exact_size(
-                                            egui::vec2(334.0, 58.0),
-                                            egui::Sense::click(),
-                                        );
-                                        if resp.clicked() {
-                                            picked = Some(idx);
-                                        }
-                                        draw_gallery_mini_canvas(
-                                            ui.painter(),
-                                            preview_rect,
-                                            t,
-                                            resp.hovered() || is_active,
-                                        );
-
-                                        ui.add_space(5.0);
-                                        ui.horizontal(|ui| {
-                                            ui.label(
-                                                egui::RichText::new(t.architecture_badge())
-                                                    .small()
-                                                    .color(t.text_secondary),
-                                            );
-                                            ui.with_layout(
-                                                egui::Layout::right_to_left(egui::Align::Center),
-                                                |ui| {
-                                                    let (sw_rect, sw_resp) = ui.allocate_exact_size(
-                                                        egui::vec2(96.0, 12.0),
-                                                        egui::Sense::click(),
-                                                    );
-                                                    if sw_resp.clicked() {
-                                                        picked = Some(idx);
-                                                    }
-                                                    let p = ui.painter();
-                                                    let colors = [
-                                                        t.brand_accent,
-                                                        t.positive,
-                                                        t.info,
-                                                        t.warning,
-                                                        t.negative,
-                                                        t.purple,
-                                                    ];
-                                                    let step = sw_rect.width() / colors.len() as f32;
-                                                    for (ci, &c) in colors.iter().enumerate() {
-                                                        let center = egui::pos2(
-                                                            sw_rect.min.x + (ci as f32 + 0.5) * step,
-                                                            sw_rect.center().y,
+                                        ui.vertical(|ui| {
+                                            ui.set_width(340.0);
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    egui::RichText::new(t.name)
+                                                        .strong()
+                                                        .size(13.2)
+                                                        .color(t.text_primary),
+                                                );
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(egui::Align::Center),
+                                                    |ui| {
+                                                        let btn_txt = if is_active {
+                                                            "Active"
+                                                        } else {
+                                                            "Apply"
+                                                        };
+                                                        if ui.small_button(btn_txt).clicked() {
+                                                            picked = Some(idx);
+                                                        }
+                                                        ui.label(
+                                                            egui::RichText::new(t.category.tag())
+                                                                .small()
+                                                                .strong()
+                                                                .color(t.brand_accent),
                                                         );
-                                                        p.circle_filled(center, 4.4, c);
-                                                    }
-                                                },
+                                                    },
+                                                );
+                                            });
+
+                                            ui.label(
+                                                egui::RichText::new(t.subtitle)
+                                                    .small()
+                                                    .color(t.text_muted),
                                             );
+                                            ui.add_space(4.0);
+
+                                            // Live miniature vector canvas preview (grid + 2 styled nodes + wire)
+                                            let (preview_rect, resp) = ui.allocate_exact_size(
+                                                egui::vec2(336.0, 60.0),
+                                                egui::Sense::click(),
+                                            );
+                                            if resp.clicked() {
+                                                picked = Some(idx);
+                                            }
+                                            draw_gallery_mini_canvas(
+                                                ui.painter(),
+                                                preview_rect,
+                                                t,
+                                                resp.hovered() || is_active,
+                                            );
+
+                                            ui.add_space(5.0);
+                                            ui.horizontal(|ui| {
+                                                ui.label(
+                                                    egui::RichText::new(t.architecture_badge())
+                                                        .small()
+                                                        .color(t.text_secondary),
+                                                );
+                                                ui.with_layout(
+                                                    egui::Layout::right_to_left(egui::Align::Center),
+                                                    |ui| {
+                                                        let (sw_rect, sw_resp) = ui.allocate_exact_size(
+                                                            egui::vec2(88.0, 12.0),
+                                                            egui::Sense::click(),
+                                                        );
+                                                        if sw_resp.clicked() {
+                                                            picked = Some(idx);
+                                                        }
+                                                        let p = ui.painter();
+                                                        let colors = [
+                                                            t.brand_accent,
+                                                            t.positive,
+                                                            t.info,
+                                                            t.warning,
+                                                            t.negative,
+                                                            t.purple,
+                                                        ];
+                                                        let step = sw_rect.width() / colors.len() as f32;
+                                                        for (ci, &c) in colors.iter().enumerate() {
+                                                            let center = egui::pos2(
+                                                                sw_rect.min.x + (ci as f32 + 0.5) * step,
+                                                                sw_rect.center().y,
+                                                            );
+                                                            p.circle_filled(center, 4.2, c);
+                                                        }
+                                                    },
+                                                );
+                                            });
                                         });
                                     });
 
@@ -1445,7 +1449,7 @@ impl MoiraiFlowApp {
     ) {
         let hud_rect = egui::Rect::from_min_size(
             egui::pos2(canvas_rect.min.x + 14.0, canvas_rect.max.y - 46.0),
-            egui::vec2(620.0_f32.min((canvas_rect.width() - 220.0).max(380.0)), 34.0),
+            egui::vec2(530.0_f32.min((canvas_rect.width() - 220.0).max(380.0)), 34.0),
         );
         painter.rect(
             hud_rect,
@@ -1510,7 +1514,7 @@ impl MoiraiFlowApp {
             theme_change = Some((self.ai_config.theme_index + THEME_COUNT - 1) % THEME_COUNT);
         }
         if child
-            .small_button(format!("✦ {}", theme.name))
+            .small_button(theme.name)
             .on_hover_text(format!(
                 "{} — Click to open 20 Canvas Designs Gallery",
                 theme.architecture_badge()
@@ -1526,11 +1530,6 @@ impl MoiraiFlowApp {
         {
             theme_change = Some((self.ai_config.theme_index + 1) % THEME_COUNT);
         }
-        child.label(
-            egui::RichText::new(theme.architecture_badge())
-                .small()
-                .color(theme.text_muted),
-        );
 
         if let Some(next_idx) = theme_change {
             self.set_theme(&ctx, next_idx);
@@ -2937,6 +2936,11 @@ fn draw_gallery_mini_canvas(
     t: &CanvasTheme,
     highlighted: bool,
 ) {
+    let outer_clip = painter.clip_rect().intersect(rect);
+    if !outer_clip.is_positive() {
+        return;
+    }
+
     painter.rect(
         rect,
         7.0,
@@ -2951,7 +2955,11 @@ fn draw_gallery_mini_canvas(
         ),
     );
     let inner = rect.shrink(3.0);
-    let clip = painter.with_clip_rect(inner);
+    let inner_clip = painter.clip_rect().intersect(inner);
+    if !inner_clip.is_positive() {
+        return;
+    }
+    let clip = painter.with_clip_rect(inner_clip);
     clip.circle_filled(inner.center(), inner.height() * 0.7, t.canvas_vignette);
 
     // Mini grid texture sample

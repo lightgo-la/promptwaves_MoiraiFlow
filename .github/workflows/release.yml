@@ -1,0 +1,64 @@
+name: Release Windows Binary
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    name: Build & Publish Windows x64 Release
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit test suite
+        run: cargo test
+
+      - name: Build optimized Windows GUI binary
+        run: cargo build --release
+
+      - name: Package release archive
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          if (-not $tag.StartsWith("v")) { $tag = "v1.0.1" }
+          $stage = "pkg_$tag"
+          $zip = "MoiraiFlow-$tag-windows-x86_64.zip"
+          New-Item -ItemType Directory -Path "$stage/scripts" -Force | Out-Null
+          Copy-Item "target/release/moirai_flow.exe" "$stage/"
+          Copy-Item "scripts/fetch_nse_yfinance.py" "$stage/scripts/"
+          Copy-Item "README.md" "$stage/"
+          Copy-Item "LICENSE" "$stage/"
+          Compress-Archive -Path "$stage/*" -DestinationPath $zip -CompressionLevel Optimal
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          "SHA256=$hash" | Out-File -FilePath $env:GITHUB_ENV -Append
+          "ZIP_NAME=$zip" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: MoiraiFlow ${{ github.ref_name }} — Studio Canvas & Frontier AI Release
+          generate_release_notes: true
+          body: |
+            ### MoiraiFlow ${{ github.ref_name }} — Windows x86_64 Release
+            Native Rust (`eframe`/`egui`) 2D Node-Canvas Desktop Studio for manipulation-resistant multi-agent Indian stock market (NSE `.NS` / NIFTY 50) research.
+
+            - **Archive**: `${{ env.ZIP_NAME }}` (includes `moirai_flow.exe`, `scripts/fetch_nse_yfinance.py`, `README.md`, `LICENSE`)
+            - **Standalone Binary**: `moirai_flow.exe` (Windows GUI subsystem, zero console popup, embedded multi-resolution icon)
+            - **SHA-256 (`${{ env.ZIP_NAME }}`)**: `${{ env.SHA256 }}`
+          files: |
+            ${{ env.ZIP_NAME }}
+            target/release/moirai_flow.exe
