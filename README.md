@@ -1,9 +1,15 @@
 # MoiraiFlow — Manipulation-Resistant Multi-Agent Indian Market (NSE) Analyzer
 
+![Antigravity](https://img.shields.io/badge/Agent-Antigravity-4285F4?logo=google&logoColor=white)
+![Antigravity IDE](https://img.shields.io/badge/IDE-Antigravity%20IDE-0F9D58?logo=google&logoColor=white)
+![Rust](https://img.shields.io/badge/Language-Rust-000000?logo=rust&logoColor=white)
+![Python](https://img.shields.io/badge/Language-Python-3776AB?logo=python&logoColor=white)
+
 **PromptWaves Hackathon Submission**  
 MoiraiFlow is a native Rust (`eframe` / `egui`) 2D node-canvas desktop application that ingests **live and historical Indian stock market data (NSE `.NS` / NIFTY 50)**, isolates prompt-injection and rumor manipulation before reasoning, enforces deterministic passage-level citation verification with an anti-manipulation tie-breaker and Brier-score probability calibration, and builds a risk-constrained simulated `INR` portfolio.
 
 <img width="1974" height="1109" alt="MoiraFlow" src="https://github.com/user-attachments/assets/799d4ced-825d-4e3b-a3f3-ea3d7816125d" />
+
 ---
 
 ## 1. Architecture Overview (4-Stage Anti-Manipulation Pipeline)
