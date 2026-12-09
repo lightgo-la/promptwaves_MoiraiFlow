@@ -1,6 +1,6 @@
 [package]
 name = "moirai_flow"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 description = "MoiraiFlow - Autonomous Manipulation-Resistant Multi-Agent Indian Market (NSE) Research Desk"
 license = "MIT"

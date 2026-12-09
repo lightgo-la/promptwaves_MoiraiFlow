@@ -197,6 +197,8 @@ pub struct JudgeReport {
     pub calibrated_bull_prob: f32,
     /// Expected Brier Score benchmark under calibration (lower is sharper, max 0.25 at p = 0.5).
     pub expected_brier_score: f32,
+    /// Realized empirical Brier Score summary evaluated against logged past NSE forecasts.
+    pub realized_brier_summary: String,
     /// Explicit time-horizon benchmark forecast commitment required by PromptWaves ("Signal in the Noise").
     pub forecast_statement: String,
     pub discarded_count: usize,
@@ -207,6 +209,7 @@ pub struct PortfolioConstraints {
     pub max_position_pct: f32,
     pub max_sector_pct: f32,
     pub max_drawdown_pct: f32,
+    pub virtual_capital_inr: f32,
 }
 
 impl Default for PortfolioConstraints {
@@ -215,6 +218,7 @@ impl Default for PortfolioConstraints {
             max_position_pct: 25.0,
             max_sector_pct: 40.0,
             max_drawdown_pct: 10.0,
+            virtual_capital_inr: 1_000_000.0,
         }
     }
 }
@@ -226,6 +230,8 @@ pub struct PortfolioAllocation {
     pub sector: String,
     pub weight_pct: f32,
     pub allocated_inr: f32,
+    pub shares_est: f32,
+    pub signal_score: f32,
     pub est_max_drawdown_pct: f32,
     pub last_price_inr: Option<f32>,
     pub month_return_pct: Option<f32>,
@@ -237,6 +243,9 @@ pub struct PortfolioReport {
     pub virtual_capital_inr: f32,
     pub allocations: Vec<PortfolioAllocation>,
     pub portfolio_est_drawdown_pct: f32,
+    pub portfolio_ann_vol_pct: f32,
+    pub portfolio_sharpe_est: f32,
+    pub empirical_series_used: bool,
     pub constraints_satisfied: bool,
     pub constraint_notes: Vec<String>,
     pub beginner_explanation: String,
@@ -322,6 +331,14 @@ pub struct NseQuote {
     pub month_return_pct: f32,
     pub max_drawdown_3m_pct: f32,
     pub annualized_vol_pct: f32,
+    #[serde(default = "default_rsi")]
+    pub rsi_14: f32,
+    #[serde(default)]
+    pub recent_closes: Vec<f32>,
+}
+
+fn default_rsi() -> f32 {
+    50.0
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

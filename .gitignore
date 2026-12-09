@@ -3,8 +3,10 @@
 **/*.rs.bk
 *.pdb
 
-# Local user settings & any potential API tokens (never commit secrets)
+# Local user settings, forecast ledger & any potential API tokens (never commit secrets)
 moirai_settings.json
+moirai_predictions.json
+*.mp4
 .env
 .env.*
 *.key

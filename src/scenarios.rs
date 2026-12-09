@@ -108,5 +108,11 @@ pub fn built_in_scenarios() -> Vec<ScenarioPreset> {
                 },
             ],
         },
+        ScenarioPreset {
+            name: "4. Live NSE Market + Real-Time News (Production)",
+            description: "Production mode: ingests live NSE 3-month daily OHLCV/RSI series and real-time Indian financial RSS news (Economic Times & Google News India) with synthetic hallucinations disabled.",
+            default_simulate_hallucinations: false,
+            items: Vec::new(),
+        },
     ]
 }

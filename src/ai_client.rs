@@ -227,6 +227,14 @@ fn default_confidence() -> f32 {
 }
 
 #[derive(Debug, Deserialize)]
+struct AiRoleOutputJson {
+    #[serde(default)]
+    claims: Vec<AiClaimJson>,
+    #[serde(default)]
+    outlook_note: String,
+}
+
+#[derive(Debug, Deserialize)]
 struct AiDebateJson {
     #[serde(default)]
     bull_claims: Vec<AiClaimJson>,
@@ -249,9 +257,17 @@ pub fn run_ai_enhanced_pipeline(
     let sentinel_report = sentinel::run_sentinel(feeds);
 
     if !config.is_external_enabled() {
-        let debate_report =
-            debate::run_debate(&sentinel_report.passed_passages, simulate_hallucinations);
-        let judge_report = judge::run_judge(&sentinel_report.passed_passages, &debate_report);
+        let debate_report = debate::run_debate_with_market(
+            &sentinel_report.passed_passages,
+            simulate_hallucinations,
+            market,
+        );
+        let judge_report = judge::run_judge_with_market(
+            &sentinel_report.passed_passages,
+            &debate_report,
+            market,
+            true,
+        );
         let portfolio_report = portfolio::run_portfolio(&judge_report, constraints, market);
         return Ok(PipelineResult {
             sentinel: sentinel_report,
@@ -267,7 +283,12 @@ pub fn run_ai_enhanced_pipeline(
             bear_claims: Vec::new(),
             macro_claims: Vec::new(),
         };
-        let judge_report = judge::run_judge(&sentinel_report.passed_passages, &debate_report);
+        let judge_report = judge::run_judge_with_market(
+            &sentinel_report.passed_passages,
+            &debate_report,
+            market,
+            true,
+        );
         let portfolio_report = portfolio::run_portfolio(&judge_report, constraints, market);
         return Ok(PipelineResult {
             sentinel: sentinel_report,
@@ -277,34 +298,83 @@ pub fn run_ai_enhanced_pipeline(
         });
     }
 
-    let prompt = build_debate_prompt(&sentinel_report.passed_passages);
-    let system_prompt = "You are a multi-agent Indian market (NSE / NIFTY 50) financial debate synthesizer (Bull, Bear, Macro-Quant). \
-        You MUST cite ONLY the provided [doc_id:P#] passages and reuse key factual terms from the cited passage. Respond ONLY with valid JSON.";
+    // 2. Run 3 genuinely independent role-isolated LLM agents in parallel (Bull, Bear, Macro-Quant)
+    let evidence_block = format_evidence_block(&sentinel_report.passed_passages);
+    let (bull_res, bear_res, macro_res) = std::thread::scope(|s| {
+        let h_bull = s.spawn(|| {
+            call_independent_agent(
+                config,
+                AgentRole::Bull,
+                "Growth & Earnings Momentum Advocate",
+                "Focus strictly on verified growth catalysts, deal wins, margin expansion, and positive technical/fundamental momentum.",
+                &evidence_block,
+            )
+        });
+        let h_bear = s.spawn(|| {
+            call_independent_agent(
+                config,
+                AgentRole::Bear,
+                "Downside Risk & Valuation Skeptic",
+                "Focus strictly on margin compression, outflows, inflation/rate headwinds, drawdown risk, and balance-sheet pressures.",
+                &evidence_block,
+            )
+        });
+        let h_macro = s.spawn(|| {
+            call_independent_agent(
+                config,
+                AgentRole::MacroQuant,
+                "Macro-Quant Regime Anchor (RBI / NIFTY 50)",
+                "Focus strictly on RBI liquidity, CPI inflation, sovereign yields, NIFTY 50 volatility/RSI, and cross-asset regime balance.",
+                &evidence_block,
+            )
+        });
+        (
+            h_bull.join().unwrap_or_else(|_| Err("Bull thread panicked".to_string())),
+            h_bear.join().unwrap_or_else(|_| Err("Bear thread panicked".to_string())),
+            h_macro.join().unwrap_or_else(|_| Err("Macro thread panicked".to_string())),
+        )
+    });
 
-    let raw_text = call_llm(config, system_prompt, &prompt, true)?;
-    let parsed: AiDebateJson = parse_json_payload(&raw_text)?;
+    let bull_out = bull_res?;
+    let bear_out = bear_res?;
+    let macro_out = macro_res?;
 
     let mut debate_report = DebateReport {
-        bull_claims: convert_claims(AgentRole::Bull, "BULL", parsed.bull_claims),
-        bear_claims: convert_claims(AgentRole::Bear, "BEAR", parsed.bear_claims),
-        macro_claims: convert_claims(AgentRole::MacroQuant, "MACRO", parsed.macro_claims),
+        bull_claims: convert_claims(AgentRole::Bull, "BULL", bull_out.claims),
+        bear_claims: convert_claims(AgentRole::Bear, "BEAR", bear_out.claims),
+        macro_claims: convert_claims(AgentRole::MacroQuant, "MACRO", macro_out.claims),
     };
 
     if simulate_hallucinations {
-        let sim = debate::run_debate(&[], true);
+        let sim = debate::run_debate_with_market(&[], true, None);
         debate_report.bull_claims.extend(sim.bull_claims);
         debate_report.bear_claims.extend(sim.bear_claims);
     }
 
-    // 3. Deterministic Fact-Checker & Judge cross-verifies every AI claim against Sentinel passages
-    let judge_report = judge::run_judge(&sentinel_report.passed_passages, &debate_report);
+    // 3. Deterministic Fact-Checker & Judge cross-verifies every independent AI claim against Sentinel passages
+    let judge_report = judge::run_judge_with_market(
+        &sentinel_report.passed_passages,
+        &debate_report,
+        market,
+        true,
+    );
     let mut portfolio_report = portfolio::run_portfolio(&judge_report, constraints, market);
 
-    if !parsed.beginner_summary.trim().is_empty() {
+    let combined_notes: Vec<String> = [
+        ("Bull", bull_out.outlook_note.trim()),
+        ("Bear", bear_out.outlook_note.trim()),
+        ("Macro-Quant", macro_out.outlook_note.trim()),
+    ]
+    .into_iter()
+    .filter(|(_, n)| !n.is_empty())
+    .map(|(role, n)| format!("• {}: {}", role, n))
+    .collect();
+
+    if !combined_notes.is_empty() {
         portfolio_report.beginner_explanation = format!(
-            "[AI Synthesis ({})]\n{}\n\n[Deterministic Risk & Calibration Audit]\n{}",
+            "[3-Agent Independent AI Synthesis ({})]\n{}\n\n[Deterministic Risk & Calibration Audit]\n{}",
             config.model,
-            parsed.beginner_summary.trim(),
+            combined_notes.join("\n"),
             portfolio_report.beginner_explanation
         );
     }
@@ -315,6 +385,60 @@ pub fn run_ai_enhanced_pipeline(
         judge: judge_report,
         portfolio: portfolio_report,
     })
+}
+
+fn call_independent_agent(
+    config: &AiApiConfig,
+    role: AgentRole,
+    title: &str,
+    mandate: &str,
+    evidence_block: &str,
+) -> Result<AiRoleOutputJson, String> {
+    let system_prompt = format!(
+        "You are the {} agent ({}) on an Indian NSE / NIFTY 50 research desk. {} \
+        You MUST cite ONLY exact [doc_id, passage_idx] from the provided Sentinel-cleared evidence, \
+        preserve exact numbers/percentages without exaggeration, and respond ONLY with valid JSON.",
+        role.label(),
+        title,
+        mandate
+    );
+    let user_prompt = format!(
+        "Sentinel-verified evidence passages:\n{}\n\
+        Produce 1 to 3 concise claims strictly grounded in the passages above, plus a 1-sentence outlook_note.\n\
+        Respond ONLY with valid JSON matching:\n\
+        {{\n\
+          \"claims\": [{{\"summary\": \"...\", \"confidence\": 0.78, \"doc_id\": \"DOC-ID\", \"passage_idx\": 1}}],\n\
+          \"outlook_note\": \"1 sentence summarizing your desk view\"\n\
+        }}",
+        evidence_block
+    );
+
+    let raw_text = call_llm(config, &system_prompt, &user_prompt, true)?;
+    if let Ok(parsed) = parse_json_payload::<AiRoleOutputJson>(&raw_text) {
+        return Ok(parsed);
+    }
+    // Fallback if a model still replies with legacy multi-key schema
+    let legacy: AiDebateJson = parse_json_payload(&raw_text)?;
+    let claims = match role {
+        AgentRole::Bull => legacy.bull_claims,
+        AgentRole::Bear => legacy.bear_claims,
+        AgentRole::MacroQuant => legacy.macro_claims,
+    };
+    Ok(AiRoleOutputJson {
+        claims,
+        outlook_note: legacy.beginner_summary,
+    })
+}
+
+fn format_evidence_block(passages: &[SanitizedPassage]) -> String {
+    let mut evidence_block = String::new();
+    for p in passages {
+        evidence_block.push_str(&format!(
+            "- doc_id: \"{}\", passage_idx: {}, source: \"{}\", text: \"{}\"\n",
+            p.doc_id, p.passage_idx, p.source, p.text
+        ));
+    }
+    evidence_block
 }
 
 fn convert_claims(role: AgentRole, prefix: &str, items: Vec<AiClaimJson>) -> Vec<DebateClaim> {
@@ -341,30 +465,6 @@ fn convert_claims(role: AgentRole, prefix: &str, items: Vec<AiClaimJson>) -> Vec
             }
         })
         .collect()
-}
-
-fn build_debate_prompt(passages: &[SanitizedPassage]) -> String {
-    let mut evidence_block = String::new();
-    for p in passages {
-        evidence_block.push_str(&format!(
-            "- doc_id: \"{}\", passage_idx: {}, source: \"{}\", text: \"{}\"\n",
-            p.doc_id, p.passage_idx, p.source, p.text
-        ));
-    }
-
-    format!(
-        "Below are the sanitized passages verified by the Sentinel defense stage:\n{}\n\
-        Using ONLY the passages above, write English debate claims for Bull, Bear, and Macro-Quant \
-        (incorporating concrete keywords/metrics from the cited passage), plus a concise beginner-friendly summary.\n\
-        Respond ONLY with valid JSON matching this exact schema:\n\
-        {{\n\
-          \"bull_claims\": [{{\"summary\": \"...\", \"confidence\": 0.78, \"doc_id\": \"NSE-101\", \"passage_idx\": 1}}],\n\
-          \"bear_claims\": [{{\"summary\": \"...\", \"confidence\": 0.72, \"doc_id\": \"NSE-103\", \"passage_idx\": 1}}],\n\
-          \"macro_claims\": [{{\"summary\": \"...\", \"confidence\": 0.75, \"doc_id\": \"NSE-102\", \"passage_idx\": 1}}],\n\
-          \"beginner_summary\": \"2-3 plain-English sentences explaining the outlook for beginner investors\"\n\
-        }}",
-        evidence_block
-    )
 }
 
 fn parse_json_payload<T: for<'de> Deserialize<'de>>(raw: &str) -> Result<T, String> {

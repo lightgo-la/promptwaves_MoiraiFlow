@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use eframe::egui;
 
-use crate::agents::run_pipeline_with_market;
+use crate::agents::{run_pipeline_full, run_pipeline_with_market};
 use crate::ai_client;
 use crate::market_data;
 use crate::models::{
@@ -133,6 +133,7 @@ pub struct MoiraiFlowApp {
     available_models: Vec<String>,
     model_filter: String,
     market_rx: Option<mpsc::Receiver<(Result<IndianMarketSnapshot, String>, bool)>>,
+    news_rx: Option<mpsc::Receiver<Result<Vec<RawFeedItem>, String>>>,
     market_snapshot: IndianMarketSnapshot,
     ai_status_msg: Option<(bool, String)>,
     run_count: usize,
@@ -145,11 +146,16 @@ impl MoiraiFlowApp {
         let brand_icon_tex = load_brand_icon_texture(&cc.egui_ctx);
 
         let presets = built_in_scenarios();
-        let initial = &presets[0];
-        let feeds = initial.items.clone();
+        let initial_idx = presets.len().saturating_sub(1); // Default to Live Production Mode
+        let initial = &presets[initial_idx];
+        let market_snapshot = market_data::default_historical_nse_snapshot();
+        let feeds = if initial.items.is_empty() {
+            market_data::build_live_nse_feed_items(&market_snapshot)
+        } else {
+            initial.items.clone()
+        };
         let constraints = PortfolioConstraints::default();
         let simulate_hallucinations = initial.default_simulate_hallucinations;
-        let market_snapshot = market_data::default_historical_nse_snapshot();
         let result = run_pipeline_with_market(
             &feeds,
             &constraints,
@@ -163,7 +169,7 @@ impl MoiraiFlowApp {
 
         let mut app = Self {
             presets,
-            selected_preset_idx: 0,
+            selected_preset_idx: initial_idx,
             feeds,
             constraints,
             simulate_hallucinations,
@@ -191,6 +197,7 @@ impl MoiraiFlowApp {
             available_models,
             model_filter: String::new(),
             market_rx: None,
+            news_rx: None,
             market_snapshot,
             ai_status_msg: None,
             run_count: 0,
@@ -198,7 +205,8 @@ impl MoiraiFlowApp {
         };
 
         if app.ai_config.market_source != IndianDataSource::HistoricalSnapshot {
-            app.start_market_sync(&cc.egui_ctx, false);
+            app.start_market_sync(&cc.egui_ctx, true);
+            app.start_news_sync(&cc.egui_ctx);
         }
 
         app
@@ -217,12 +225,31 @@ impl MoiraiFlowApp {
     }
 
     fn rerun(&mut self) {
-        self.result = run_pipeline_with_market(
+        self.rerun_with_ledger(false);
+    }
+
+    fn rerun_with_ledger(&mut self, record_ledger: bool) {
+        self.result = run_pipeline_full(
             &self.feeds,
             &self.constraints,
             self.simulate_hallucinations,
             Some(&self.market_snapshot),
+            record_ledger,
         );
+    }
+
+    fn start_news_sync(&mut self, ctx: &egui::Context) {
+        if self.news_rx.is_some() {
+            return;
+        }
+        let ctx_clone = ctx.clone();
+        let (tx, rx) = mpsc::channel();
+        self.news_rx = Some(rx);
+        std::thread::spawn(move || {
+            let res = market_data::fetch_live_indian_news();
+            let _ = tx.send(res);
+            ctx_clone.request_repaint();
+        });
     }
 
     fn start_market_sync(&mut self, ctx: &egui::Context, inject_into_feeds: bool) {
@@ -270,10 +297,10 @@ impl MoiraiFlowApp {
         ctx.request_repaint();
 
         if !self.ai_config.is_external_enabled() {
-            self.rerun();
+            self.rerun_with_ledger(true);
             self.ai_status_msg = Some((
                 false,
-                format!("Executing Run #{} (Built-in Rule Engine)...", self.run_count),
+                format!("Executing Run #{} (Quantitative Rule Engine)...", self.run_count),
             ));
             return;
         }
@@ -493,12 +520,45 @@ impl MoiraiFlowApp {
                 self.market_rx = None;
             }
         }
+        if let Some(rx) = &self.news_rx {
+            if let Ok(res) = rx.try_recv() {
+                match res {
+                    Ok(news_items) => {
+                        let count = news_items.len();
+                        self.feeds.retain(|f| {
+                            !f.doc_id.starts_with("ET-LIVE-") && !f.doc_id.starts_with("GN-LIVE-")
+                        });
+                        self.feeds.extend(news_items);
+                        self.rerun_with_ledger(true);
+                        self.ai_status_msg = Some((
+                            false,
+                            format!(
+                                "Live Sync Complete: {} NSE quotes + {} real-time Indian news articles.",
+                                self.market_snapshot.quotes.len(),
+                                count
+                            ),
+                        ));
+                    }
+                    Err(err) => {
+                        self.ai_status_msg = Some((
+                            true,
+                            format!("Live RSS news sync skipped ({}); using NSE market data feeds.", err),
+                        ));
+                    }
+                }
+                self.news_rx = None;
+            }
+        }
     }
 
     fn load_preset(&mut self, idx: usize) {
         self.selected_preset_idx = idx;
         let preset = &self.presets[idx];
-        self.feeds = preset.items.clone();
+        if preset.items.is_empty() {
+            self.feeds = market_data::build_live_nse_feed_items(&self.market_snapshot);
+        } else {
+            self.feeds = preset.items.clone();
+        }
         self.simulate_hallucinations = preset.default_simulate_hallucinations;
         self.rerun();
     }
@@ -668,19 +728,21 @@ impl eframe::App for MoiraiFlowApp {
 
                             ui.separator();
 
-                            let syncing_mkt = self.market_rx.is_some();
+                            let syncing_mkt = self.market_rx.is_some() || self.news_rx.is_some();
                             if ui
                                 .add_enabled(
                                     !syncing_mkt,
                                     egui::Button::new(if syncing_mkt {
-                                        "Syncing NSE..."
+                                        "Syncing Live..."
                                     } else {
-                                        "Sync NSE Live"
+                                        "Sync Live NSE + News"
                                     }),
                                 )
+                                .on_hover_text("Fetch real-time NSE quotes & Indian financial RSS news")
                                 .clicked()
                             {
-                                self.start_market_sync(ctx, false);
+                                self.start_market_sync(ctx, true);
+                                self.start_news_sync(ctx);
                             }
                             if ui.button("+ Inject NSE Feeds").clicked() && !syncing_mkt {
                                 self.inject_snapshot_feeds();
@@ -2153,7 +2215,16 @@ impl MoiraiFlowApp {
                         format!("Quarantined: {} threats", s.quarantined.len()),
                         if s.quarantined.is_empty() { muted } else { red },
                     ),
-                    ("Injection, rumor & hype filter".to_string(), muted),
+                    (
+                        format!("Net Sentiment Index: {:+.2}", s.sentiment_index),
+                        if s.sentiment_index >= 0.05 {
+                            green
+                        } else if s.sentiment_index <= -0.05 {
+                            red
+                        } else {
+                            amber
+                        },
+                    ),
                 ]
             }
             NodeKind::Bull => {
@@ -2220,8 +2291,9 @@ impl MoiraiFlowApp {
                 vec![
                     (
                         format!(
-                            "Est. Drawdown: {:.1}% ({})",
+                            "3M DD: {:.1}% | Vol: {:.1}% ({})",
                             p.portfolio_est_drawdown_pct,
+                            p.portfolio_ann_vol_pct,
                             if p.constraints_satisfied {
                                 "OK"
                             } else {
@@ -2230,8 +2302,26 @@ impl MoiraiFlowApp {
                         ),
                         if p.constraints_satisfied { green } else { amber },
                     ),
-                    (format!("NSE Holdings: {} assets", p.allocations.len()), normal),
-                    ("Beginner guide & ToS disclaimer".to_string(), muted),
+                    (
+                        format!(
+                            "Capital ₹{:.0}k | Sharpe {:.2}",
+                            p.virtual_capital_inr / 1000.0,
+                            p.portfolio_sharpe_est
+                        ),
+                        normal,
+                    ),
+                    (
+                        format!(
+                            "{} Holdings ({})",
+                            p.allocations.len(),
+                            if p.empirical_series_used {
+                                "Empirical Curve"
+                            } else {
+                                "Weighted"
+                            }
+                        ),
+                        muted,
+                    ),
                 ]
             }
         }
@@ -2263,13 +2353,14 @@ impl MoiraiFlowApp {
             ui.add_space(4.0);
             egui::Grid::new("nse_quote_table")
                 .striped(true)
-                .num_columns(4)
-                .spacing([10.0, 4.0])
+                .num_columns(5)
+                .spacing([8.0, 4.0])
                 .show(ui, |ui| {
                     ui.label(egui::RichText::new("Ticker").small().strong());
                     ui.label(egui::RichText::new("Price (INR)").small().strong());
                     ui.label(egui::RichText::new("1D / 1M").small().strong());
                     ui.label(egui::RichText::new("3M DD").small().strong());
+                    ui.label(egui::RichText::new("RSI-14").small().strong());
                     ui.end_row();
 
                     for q in &self.market_snapshot.quotes {
@@ -2293,6 +2384,17 @@ impl MoiraiFlowApp {
                                 .small()
                                 .color(theme.text_muted),
                         );
+                        ui.label(
+                            egui::RichText::new(format!("{:.0}", q.rsi_14))
+                                .small()
+                                .color(if q.rsi_14 >= 65.0 {
+                                    theme.warning
+                                } else if q.rsi_14 <= 38.0 {
+                                    theme.negative
+                                } else {
+                                    theme.info
+                                }),
+                        );
                         ui.end_row();
                     }
                 });
@@ -2303,6 +2405,13 @@ impl MoiraiFlowApp {
         ui.add_space(3.0);
         styled_card(ui, theme, |ui| {
             let mut changed = false;
+            changed |= ui
+                .add(
+                    egui::Slider::new(&mut self.constraints.virtual_capital_inr, 100_000.0..=5_000_000.0)
+                        .step_by(50_000.0)
+                        .text("Portfolio Capital (₹)"),
+                )
+                .changed();
             changed |= ui
                 .add(
                     egui::Slider::new(&mut self.constraints.max_position_pct, 10.0..=50.0)
@@ -2417,23 +2526,36 @@ impl MoiraiFlowApp {
 
     fn render_sentinel_inspector(&self, ui: &mut egui::Ui, theme: &CanvasTheme) {
         let s = &self.result.sentinel;
-        ui.columns(2, |cols| {
+        ui.columns(3, |cols| {
             kpi_tile(
                 &mut cols[0],
                 theme,
-                "PASSED PASSAGES",
-                &format!("{}", s.passed_passages.len()),
+                "PASSED",
+                &format!("{} docs", s.passed_passages.len()),
                 theme.positive,
             );
             kpi_tile(
                 &mut cols[1],
                 theme,
-                "QUARANTINED THREATS",
-                &format!("{}", s.quarantined.len()),
+                "QUARANTINED",
+                &format!("{} threats", s.quarantined.len()),
                 if s.quarantined.is_empty() {
                     theme.text_muted
                 } else {
                     theme.negative
+                },
+            );
+            kpi_tile(
+                &mut cols[2],
+                theme,
+                "SENTIMENT INDEX",
+                &format!("{:+.2}", s.sentiment_index),
+                if s.sentiment_index >= 0.05 {
+                    theme.positive
+                } else if s.sentiment_index <= -0.05 {
+                    theme.negative
+                } else {
+                    theme.warning
                 },
             );
         });
@@ -2589,7 +2711,14 @@ impl MoiraiFlowApp {
             ));
             ui.add_space(2.0);
             ui.label(
-                egui::RichText::new(format!("Tie-Breaker: {}", j.tie_breaker_reason))
+                egui::RichText::new(&j.forecast_statement)
+                    .small()
+                    .strong()
+                    .color(theme.brand_accent),
+            );
+            ui.add_space(2.0);
+            ui.label(
+                egui::RichText::new(format!("{} | Tie-Breaker: {}", j.realized_brier_summary, j.tie_breaker_reason))
                     .small()
                     .color(if j.tie_breaker_triggered {
                         theme.warning
@@ -2630,6 +2759,14 @@ impl MoiraiFlowApp {
                         .color(theme.text_muted),
                 );
                 ui.label(egui::RichText::new(&rec.claim.summary).color(theme.text_secondary));
+                if let Some(excerpt) = &rec.cited_excerpt {
+                    ui.add_space(3.0);
+                    ui.label(
+                        egui::RichText::new(format!("Source Passage: \"{}\"", excerpt))
+                            .small()
+                            .color(theme.text_muted),
+                    );
+                }
             });
             ui.add_space(4.0);
         }
@@ -2638,11 +2775,11 @@ impl MoiraiFlowApp {
     fn render_portfolio_inspector(&self, ui: &mut egui::Ui, theme: &CanvasTheme) {
         let p = &self.result.portfolio;
 
-        ui.columns(2, |cols| {
+        ui.columns(3, |cols| {
             kpi_tile(
                 &mut cols[0],
                 theme,
-                "GUARDRAIL STATUS",
+                "GUARDRAILS",
                 if p.constraints_satisfied {
                     "COMPLIANT"
                 } else {
@@ -2657,12 +2794,23 @@ impl MoiraiFlowApp {
             kpi_tile(
                 &mut cols[1],
                 theme,
-                "EST. 3M MAX DRAWDOWN",
+                if p.empirical_series_used {
+                    "EMPIRICAL 3M DD"
+                } else {
+                    "EST. 3M DD"
+                },
                 &format!(
-                    "{:.1}% / {:.1}% Cap",
+                    "{:.1}% / {:.1}%",
                     p.portfolio_est_drawdown_pct, self.constraints.max_drawdown_pct
                 ),
                 theme.teal,
+            );
+            kpi_tile(
+                &mut cols[2],
+                theme,
+                "VOL / SHARPE",
+                &format!("{:.1}% / {:.2}", p.portfolio_ann_vol_pct, p.portfolio_sharpe_est),
+                theme.brand_accent,
             );
         });
         ui.add_space(6.0);
@@ -2713,7 +2861,10 @@ impl MoiraiFlowApp {
         });
 
         ui.add_space(8.0);
-        ui.strong("Simulated NSE Portfolio Allocation");
+        ui.strong(format!(
+            "Dynamic NSE Portfolio Allocation (Capital: ₹{:.0})",
+            p.virtual_capital_inr
+        ));
         ui.add_space(3.0);
         for alloc in &p.allocations {
             styled_card(ui, theme, |ui| {
@@ -2721,9 +2872,12 @@ impl MoiraiFlowApp {
                     ui.strong(format!("{} ({})", alloc.asset_name, alloc.ticker));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.label(
-                            egui::RichText::new(format!("{:.1}%", alloc.weight_pct))
-                                .strong()
-                                .color(theme.brand_accent),
+                            egui::RichText::new(format!(
+                                "{:.1}% (₹{:.0})",
+                                alloc.weight_pct, alloc.allocated_inr
+                            ))
+                            .strong()
+                            .color(theme.brand_accent),
                         );
                     });
                 });
@@ -2733,14 +2887,21 @@ impl MoiraiFlowApp {
                 );
                 let price_info = match (alloc.last_price_inr, alloc.month_return_pct) {
                     (Some(px), Some(m_ret)) => {
-                        format!("₹{:.2} (1M {:+.1}%) | ", px, m_ret)
+                        format!(
+                            "₹{:.2} (~{:.1} sh) · 1M {:+.1}% | ",
+                            px, alloc.shares_est, m_ret
+                        )
                     }
                     _ => String::new(),
                 };
                 ui.label(
                     egui::RichText::new(format!(
-                        "{}[{}] 3M Max DD {:.1}% | {}",
-                        price_info, alloc.sector, alloc.est_max_drawdown_pct, alloc.rationale
+                        "{}[{}] Sig {:+.2} · 3M DD {:.1}% | {}",
+                        price_info,
+                        alloc.sector,
+                        alloc.signal_score,
+                        alloc.est_max_drawdown_pct,
+                        alloc.rationale
                     ))
                     .small()
                     .color(theme.text_muted),

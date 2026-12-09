@@ -32,9 +32,22 @@ def safe_float(val, default=0.0):
         return default
 
 
+def compute_rsi_14(closes):
+    if len(closes) < 15:
+        return 50.0
+    deltas = closes.diff().dropna()
+    gains = deltas.clip(lower=0.0).tail(14)
+    losses = (-deltas.clip(upper=0.0)).tail(14)
+    avg_gain = safe_float(gains.mean(), 0.0)
+    avg_loss = safe_float(losses.mean(), 0.0)
+    if avg_loss <= 1e-9:
+        return 100.0 if avg_gain > 0 else 50.0
+    rs = avg_gain / avg_loss
+    return 100.0 - (100.0 / (1.0 + rs))
+
+
 def fetch_nse_snapshot():
     symbols = [t[0] for t in DEFAULT_TICKERS]
-    name_map = dict(DEFAULT_TICKERS)
 
     data = yf.download(
         tickers=symbols,
@@ -62,14 +75,15 @@ def fetch_nse_snapshot():
             price_1m = safe_float(closes.iloc[idx_1m], last_price)
             month_ret = ((last_price - price_1m) / price_1m * 100.0) if price_1m > 0 else 0.0
 
-            # 3-Month Historical Max Drawdown (%)
             rolling_peak = closes.cummax()
             drawdowns = (rolling_peak - closes) / rolling_peak * 100.0
             max_dd = safe_float(drawdowns.max(), 10.0)
 
-            # Annualized volatility (%)
             daily_rets = closes.pct_change().dropna()
             vol = safe_float(daily_rets.std() * math.sqrt(252) * 100.0, 15.0)
+            rsi_14 = compute_rsi_14(closes)
+
+            recent = [round(safe_float(v), 2) for v in closes.tail(65).tolist() if safe_float(v) > 0]
 
             quotes.append({
                 "ticker": sym,
@@ -79,6 +93,8 @@ def fetch_nse_snapshot():
                 "month_return_pct": round(month_ret, 2),
                 "max_drawdown_3m_pct": round(max(1.0, max_dd), 2),
                 "annualized_vol_pct": round(vol, 2),
+                "rsi_14": round(rsi_14, 1),
+                "recent_closes": recent,
             })
         except Exception:
             continue

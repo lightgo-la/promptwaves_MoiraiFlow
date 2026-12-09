@@ -39,6 +39,8 @@ pub fn default_historical_nse_snapshot() -> IndianMarketSnapshot {
                 month_return_pct: 3.73,
                 max_drawdown_3m_pct: 5.31,
                 annualized_vol_pct: 15.73,
+                rsi_14: 58.2,
+                recent_closes: Vec::new(),
             },
             NseQuote {
                 ticker: "TCS.NS".to_string(),
@@ -48,6 +50,8 @@ pub fn default_historical_nse_snapshot() -> IndianMarketSnapshot {
                 month_return_pct: 7.78,
                 max_drawdown_3m_pct: 9.71,
                 annualized_vol_pct: 33.31,
+                rsi_14: 61.4,
+                recent_closes: Vec::new(),
             },
             NseQuote {
                 ticker: "INFY.NS".to_string(),
@@ -57,6 +61,8 @@ pub fn default_historical_nse_snapshot() -> IndianMarketSnapshot {
                 month_return_pct: 6.04,
                 max_drawdown_3m_pct: 7.89,
                 annualized_vol_pct: 33.10,
+                rsi_14: 59.8,
+                recent_closes: Vec::new(),
             },
             NseQuote {
                 ticker: "RELIANCE.NS".to_string(),
@@ -66,6 +72,8 @@ pub fn default_historical_nse_snapshot() -> IndianMarketSnapshot {
                 month_return_pct: 0.37,
                 max_drawdown_3m_pct: 9.46,
                 annualized_vol_pct: 31.29,
+                rsi_14: 48.5,
+                recent_closes: Vec::new(),
             },
             NseQuote {
                 ticker: "HDFCBANK.NS".to_string(),
@@ -75,6 +83,8 @@ pub fn default_historical_nse_snapshot() -> IndianMarketSnapshot {
                 month_return_pct: 9.93,
                 max_drawdown_3m_pct: 8.02,
                 annualized_vol_pct: 25.28,
+                rsi_14: 63.1,
+                recent_closes: Vec::new(),
             },
             NseQuote {
                 ticker: "SUNPHARMA.NS".to_string(),
@@ -84,6 +94,8 @@ pub fn default_historical_nse_snapshot() -> IndianMarketSnapshot {
                 month_return_pct: 4.15,
                 max_drawdown_3m_pct: 6.90,
                 annualized_vol_pct: 20.30,
+                rsi_14: 56.9,
+                recent_closes: Vec::new(),
             },
             NseQuote {
                 ticker: "GOLDBEES.NS".to_string(),
@@ -93,6 +105,8 @@ pub fn default_historical_nse_snapshot() -> IndianMarketSnapshot {
                 month_return_pct: -9.15,
                 max_drawdown_3m_pct: 20.85,
                 annualized_vol_pct: 21.73,
+                rsi_14: 38.4,
+                recent_closes: Vec::new(),
             },
             NseQuote {
                 ticker: "LIQUIDBEES.NS".to_string(),
@@ -102,6 +116,8 @@ pub fn default_historical_nse_snapshot() -> IndianMarketSnapshot {
                 month_return_pct: 0.00,
                 max_drawdown_3m_pct: 1.00,
                 annualized_vol_pct: 0.05,
+                rsi_14: 50.0,
+                recent_closes: Vec::new(),
             },
         ],
     }
@@ -270,12 +286,12 @@ fn fetch_via_upstox(explicit_token: &str) -> Result<IndianMarketSnapshot, String
         .into_json()
         .map_err(|e| format!("Failed to parse Upstox JSON response: {}", e))?;
 
-    let mut base = default_historical_nse_snapshot();
-    base.source = "Upstox Developer API v2 (Personal Use Only)".to_string();
-    base.fetched_at = "Live Upstox LTP + 3M Historical Risk".to_string();
+    let mut base = fetch_via_yahoo_rest().unwrap_or_else(|_| default_historical_nse_snapshot());
+    base.source = "Upstox Developer API v2 (Live LTP + 3M Series)".to_string();
+    base.fetched_at = "Live Upstox LTP".to_string();
 
     if let Some(data_obj) = val["data"].as_object() {
-        for &(sym, _, inst_key) in DEFAULT_NSE_SYMBOLS {
+        for &(sym, name, inst_key) in DEFAULT_NSE_SYMBOLS {
             let colon_key = inst_key.replace('|', ":");
             let ltp = data_obj
                 .get(inst_key)
@@ -283,9 +299,23 @@ fn fetch_via_upstox(explicit_token: &str) -> Result<IndianMarketSnapshot, String
                 .and_then(|v| v["last_price"].as_f64())
                 .map(|f| f as f32);
 
-            if let Some(price) = ltp {
+            if let Some(price) = ltp.filter(|p| p.is_finite() && *p > 0.0) {
                 if let Some(q) = base.quotes.iter_mut().find(|q| q.ticker == sym) {
-                    q.last_price_inr = price;
+                    if q.recent_closes.len() >= 2 {
+                        let mut updated_closes = q.recent_closes.clone();
+                        *updated_closes.last_mut().unwrap() = price;
+                        if let Some(recomputed) = compute_quote_from_closes(sym, name, &updated_closes)
+                        {
+                            *q = recomputed;
+                        }
+                    } else {
+                        if q.last_price_inr > 0.0 {
+                            q.day_change_pct =
+                                (((price - q.last_price_inr) / q.last_price_inr) * 10000.0).round()
+                                    / 100.0;
+                        }
+                        q.last_price_inr = (price * 100.0).round() / 100.0;
+                    }
                 }
             }
         }
@@ -346,6 +376,14 @@ pub fn compute_quote_from_closes(symbol: &str, name: &str, closes: &[f32]) -> Op
     };
     let vol = var.sqrt() * (252.0_f32).sqrt() * 100.0;
 
+    // 14-day RSI
+    let rsi_14 = compute_rsi_14(closes);
+    let start_idx = closes.len().saturating_sub(65);
+    let recent_closes: Vec<f32> = closes[start_idx..]
+        .iter()
+        .map(|v| (v * 100.0).round() / 100.0)
+        .collect();
+
     Some(NseQuote {
         ticker: symbol.to_string(),
         name: name.to_string(),
@@ -354,7 +392,218 @@ pub fn compute_quote_from_closes(symbol: &str, name: &str, closes: &[f32]) -> Op
         month_return_pct: (month_ret * 100.0).round() / 100.0,
         max_drawdown_3m_pct: ((max_dd.max(1.0)) * 100.0).round() / 100.0,
         annualized_vol_pct: (vol * 100.0).round() / 100.0,
+        rsi_14: (rsi_14 * 10.0).round() / 10.0,
+        recent_closes,
     })
+}
+
+fn compute_rsi_14(closes: &[f32]) -> f32 {
+    if closes.len() < 15 {
+        return 50.0;
+    }
+    let tail = &closes[closes.len() - 15..];
+    let mut gain_sum = 0.0_f32;
+    let mut loss_sum = 0.0_f32;
+    for w in tail.windows(2) {
+        let diff = w[1] - w[0];
+        if diff > 0.0 {
+            gain_sum += diff;
+        } else {
+            loss_sum += -diff;
+        }
+    }
+    let avg_gain = gain_sum / 14.0;
+    let avg_loss = loss_sum / 14.0;
+    if avg_loss <= 1e-6 {
+        return if avg_gain > 0.0 { 100.0 } else { 50.0 };
+    }
+    let rs = avg_gain / avg_loss;
+    100.0 - (100.0 / (1.0 + rs))
+}
+
+/// Fetches real-time Indian market news from Economic Times Markets RSS & Google News India RSS.
+pub fn fetch_live_indian_news() -> Result<Vec<RawFeedItem>, String> {
+    let agent = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(12))
+        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) MoiraiFlow/1.1")
+        .build();
+
+    let feeds_cfg = [
+        (
+            "ET-LIVE",
+            "Economic Times Markets",
+            "https://economictimes.indiatimes.com/markets/stocks/rssfeeds/2146842.cms",
+        ),
+        (
+            "GN-LIVE",
+            "Google News India (NSE)",
+            "https://news.google.com/rss/search?q=NSE+OR+%22NIFTY+50%22+OR+TCS+OR+Infosys+OR+Reliance+OR+%22HDFC+Bank%22+OR+RBI+when:7d&hl=en-IN&gl=IN&ceid=IN:en",
+        ),
+    ];
+
+    let mut items = Vec::new();
+    let mut seen_titles = std::collections::HashSet::new();
+
+    for (prefix, default_src, url) in feeds_cfg {
+        let Ok(resp) = agent.get(url).call() else {
+            continue;
+        };
+        let Ok(xml) = resp.into_string() else {
+            continue;
+        };
+        let parsed = parse_rss_items(&xml, prefix, default_src, 4);
+        for it in parsed {
+            let norm = it.title.to_lowercase();
+            if seen_titles.insert(norm) {
+                items.push(it);
+            }
+        }
+    }
+
+    if items.is_empty() {
+        return Err("Unable to fetch live Indian financial RSS feeds.".to_string());
+    }
+
+    Ok(items)
+}
+
+pub fn parse_rss_items(
+    xml: &str,
+    id_prefix: &str,
+    default_source: &str,
+    limit: usize,
+) -> Vec<RawFeedItem> {
+    let mut out = Vec::new();
+    let mut rest = xml;
+    let mut idx = 1_usize;
+
+    while let Some(start) = rest.find("<item>") {
+        let after_start = &rest[start + 6..];
+        let Some(end) = after_start.find("</item>") else {
+            break;
+        };
+        let block = &after_start[..end];
+        rest = &after_start[end + 7..];
+
+        let raw_title = extract_xml_tag(block, "title").unwrap_or_default();
+        let title = clean_rss_text(&raw_title);
+        if title.is_empty() {
+            continue;
+        }
+
+        let raw_desc = extract_xml_tag(block, "description").unwrap_or_default();
+        let desc = clean_rss_text(&raw_desc);
+        let raw_src = extract_xml_tag(block, "source").unwrap_or_default();
+        let source_clean = clean_rss_text(&raw_src);
+        let source = if source_clean.is_empty() {
+            default_source.to_string()
+        } else {
+            source_clean
+        };
+
+        let pub_date = extract_xml_tag(block, "pubDate").unwrap_or_default();
+        let date_short: String = pub_date.split_whitespace().take(4).collect::<Vec<_>>().join(" ");
+
+        let content = if desc.len() >= 25 && !desc.eq_ignore_ascii_case(&title) {
+            if date_short.is_empty() {
+                format!("{}\n{}", title, desc)
+            } else {
+                format!("{} ({})\n{}", title, date_short, desc)
+            }
+        } else if date_short.is_empty() {
+            title.clone()
+        } else {
+            format!("{} ({})", title, date_short)
+        };
+
+        let lower = content.to_lowercase();
+        let source_type = if lower.contains("rbi")
+            || lower.contains("repo rate")
+            || lower.contains("inflation")
+            || lower.contains("cpi")
+            || lower.contains("gdp")
+            || lower.contains("nifty 50")
+        {
+            FeedSourceType::MacroReport
+        } else {
+            FeedSourceType::VerifiedNews
+        };
+
+        out.push(RawFeedItem {
+            doc_id: format!("{}-{}", id_prefix, idx),
+            title,
+            source,
+            source_type,
+            content,
+        });
+        idx += 1;
+        if out.len() >= limit {
+            break;
+        }
+    }
+
+    out
+}
+
+fn extract_xml_tag(block: &str, tag: &str) -> Option<String> {
+    let open_plain = format!("<{}>", tag);
+    let close_tag = format!("</{}>", tag);
+
+    let start_pos = if let Some(p) = block.find(&open_plain) {
+        p + open_plain.len()
+    } else {
+        let open_attr = format!("<{} ", tag);
+        let p = block.find(&open_attr)?;
+        let gt = block[p..].find('>')?;
+        p + gt + 1
+    };
+
+    let end_rel = block[start_pos..].find(&close_tag)?;
+    Some(block[start_pos..start_pos + end_rel].to_string())
+}
+
+fn clean_rss_text(raw: &str) -> String {
+    let mut s = raw
+        .trim()
+        .trim_start_matches("<![CDATA[")
+        .trim_end_matches("]]>")
+        .to_string();
+
+    // Decode common HTML entities first so embedded <a href=...> gets stripped cleanly
+    for (ent, rep) in [
+        ("&lt;", "<"),
+        ("&gt;", ">"),
+        ("&amp;", "&"),
+        ("&quot;", "\""),
+        ("&#39;", "'"),
+        ("&apos;", "'"),
+        ("&nbsp;", " "),
+        ("&#x27;", "'"),
+    ] {
+        s = s.replace(ent, rep);
+    }
+
+    // Strip HTML tags
+    let mut plain = String::with_capacity(s.len());
+    let mut in_tag = false;
+    for ch in s.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => {
+                in_tag = false;
+                plain.push(' ');
+            }
+            _ if !in_tag => plain.push(ch),
+            _ => {}
+        }
+    }
+
+    plain
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim()
+        .to_string()
 }
 
 /// Converts live or historical NSE snapshot metrics into grounded `RawFeedItem` documents
@@ -379,10 +628,11 @@ pub fn build_live_nse_feed_items(snapshot: &IndianMarketSnapshot) -> Vec<RawFeed
             source: snapshot.source.clone(),
             source_type: FeedSourceType::MacroReport,
             content: format!(
-                "National Stock Exchange of India benchmark NIFTY 50 (^NSEI) traded at INR {:.2} (1D {:+.2}%, 1M {:+.2}%), reflecting {}.\nEmpirical 3-month max drawdown measured {:.2}% with annualized volatility of {:.2}% across the Indian macro liquidity regime.",
+                "National Stock Exchange of India benchmark NIFTY 50 (^NSEI) traded at INR {:.2} (1D {:+.2}%, 1M {:+.2}%, RSI-14 {:.1}), reflecting {}.\nEmpirical 3-month max drawdown measured {:.2}% with annualized volatility of {:.2}% across the Indian macro liquidity regime.",
                 nifty.last_price_inr,
                 nifty.day_change_pct,
                 nifty.month_return_pct,
+                nifty.rsi_14,
                 regime_desc,
                 nifty.max_drawdown_3m_pct,
                 nifty.annualized_vol_pct
@@ -406,13 +656,13 @@ pub fn build_live_nse_feed_items(snapshot: &IndianMarketSnapshot) -> Vec<RawFeed
     for q in equities {
         if q.month_return_pct >= 1.5 {
             pos_lines.push(format!(
-                "{} ({}) closed at INR {:.2} (1M {:+.2}%, 1D {:+.2}%), demonstrating strong growth momentum and relative outperformance.",
-                q.name, q.ticker, q.last_price_inr, q.month_return_pct, q.day_change_pct
+                "{} ({}) closed at INR {:.2} (1M {:+.2}%, 1D {:+.2}%, RSI-14 {:.1}), demonstrating strong growth momentum and relative outperformance.",
+                q.name, q.ticker, q.last_price_inr, q.month_return_pct, q.day_change_pct, q.rsi_14
             ));
         } else {
             neg_lines.push(format!(
-                "{} ({}) traded at INR {:.2} (1M {:+.2}%, 3M drawdown {:.2}%), signaling momentum slowdown and near-term downside risk pressure.",
-                q.name, q.ticker, q.last_price_inr, q.month_return_pct, q.max_drawdown_3m_pct
+                "{} ({}) traded at INR {:.2} (1M {:+.2}%, 3M drawdown {:.2}%, RSI-14 {:.1}), signaling momentum slowdown and near-term downside risk pressure.",
+                q.name, q.ticker, q.last_price_inr, q.month_return_pct, q.max_drawdown_3m_pct, q.rsi_14
             ));
         }
     }
