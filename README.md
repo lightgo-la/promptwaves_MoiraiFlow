@@ -1,3 +1,5 @@
+<img width="723" height="505" alt="leeyohan" src="https://github.com/user-attachments/assets/54a23cb5-75c8-461a-969a-f1cd3608a8aa" />
+
 # MoiraiFlow — Manipulation-Resistant Multi-Agent Indian Market (NSE) Analyzer
 
 ![Antigravity](https://img.shields.io/badge/Agent-Antigravity-4285F4?logo=google&logoColor=white)
@@ -10,7 +12,11 @@ MoiraiFlow is a native Rust (`eframe` / `egui`) 2D node-canvas desktop applicati
 
 <img width="1974" height="1109" alt="MoiraFlow" src="https://github.com/user-attachments/assets/799d4ced-825d-4e3b-a3f3-ea3d7816125d" />
 
+
 ▶️ Watch the Demo Video: https://youtu.be/JyJLfMxi218
+
+<img width="723" height="505" alt="leeyohan" src="https://github.com/user-attachments/assets/54a23cb5-75c8-461a-969a-f1cd3608a8aa" />
+
 ---
 
 ## 1. Architecture Overview (4-Stage Anti-Manipulation Pipeline)
